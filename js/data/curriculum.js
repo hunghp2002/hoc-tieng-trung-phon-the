@@ -598,7 +598,18 @@ window.CurriculumDB = (function () {
     "\u8fd0": "運", "\u52a8": "動", "\u65f6": "時", "\u8fd8": "還", "\u996d": "飯", "\u70b9": "點",
     "\u89c9": "覺", "\u70ed": "熱", "\u98ce": "風", "\u51ac": "冬", "\u6c14": "氣", "\u8bf4": "說",
     "\u8bdd": "話", "\u6c49": "漢", "\u8bed": "語", "\u53f7": "號", "\u7801": "碼", "\u94b1": "錢",
-    "\u5988": "媽", "\u59d0": "姐", "\u7238": "爸", "\u7bee": "籃", "\u4e4c": "烏", "\u9f99": "龍"
+    "\u5988": "媽", "\u59d0": "姐", "\u7238": "爸", "\u7bee": "籃", "\u4e4c": "烏", "\u9f99": "龍",
+    "爱": "愛", "会": "會", "能": "能", "想": "想", "买": "買", "卖": "賣", "东": "東", "西": "西",
+    "车": "車", "站": "站", "飞": "飛", "机": "機", "场": "場", "馆": "館", "店": "店", "里": "裡",
+    "边": "邊", "远": "遠", "近": "近", "快": "快", "慢": "慢", "早": "早", "睡": "睡", "觉": "覺",
+    "工": "工", "作": "作", "公": "公", "司": "司", "校": "校", "园": "園", "图": "圖", "室": "室",
+    "水": "水", "果": "果", "牛": "牛", "肉": "肉", "鸡": "雞", "鱼": "魚", "面": "麵", "包": "包",
+    "现": "現", "在": "在", "明": "明", "昨": "昨", "年": "年", "岁": "歲", "几": "幾", "块": "塊",
+    "元": "元", "百": "百", "千": "千", "万": "萬", "给": "給", "找": "找", "穿": "穿", "衣": "衣",
+    "红": "紅", "绿": "綠", "蓝": "藍", "黄": "黃", "白": "白", "黑": "黑", "长": "長", "短": "短",
+    "高": "高", "兴": "興", "认": "認", "识": "識", "帮": "幫", "忙": "忙", "问": "問", "题": "題",
+    "老": "老", "板": "闆", "服": "服", "务": "務", "员": "員", "铁": "鐵", "路": "路", "旅": "旅",
+    "游": "遊", "行": "行", "护": "護", "照": "照", "签": "簽", "证": "證", "银": "銀", "卡": "卡"
   };
 
   function toTraditional(str) {
@@ -630,8 +641,217 @@ window.CurriculumDB = (function () {
     "了": "le", "裡": "lǐ", "的": "de", "夏": "xià", "春": "chūn", "秋": "qiū", "冬": "dōng",
     "非": "fēi", "熱": "rè", "冷": "lěng", "覺": "jué", "得": "de", "舒": "shū", "服": "fu",
     "氣": "qì", "杯": "bēi", "共": "gòng", "多": "duō", "少": "shǎo", "錢": "qián", "您": "nín",
-    "日": "Rì", "本": "běn", "哪": "nǎ", "國": "guó", "迎": "yíng", "來": "lái", "便": "pián", "宜": "yi"
+    "日": "Rì", "本": "běn", "哪": "nǎ", "國": "guó", "迎": "yíng", "來": "lái", "便": "pián", "宜": "yi",
+    "想": "xiǎng", "要": "yào", "會": "huì", "能": "néng", "可": "kě", "以": "yǐ", "買": "mǎi", "賣": "mài",
+    "西": "xi", "店": "diàn", "館": "guǎn", "北": "Běi", "高": "Gāo", "雄": "xióng", "火": "huǒ", "車": "chē",
+    "站": "zhàn", "飛": "fēi", "機": "jī", "場": "chǎng", "捷": "jié", "鐵": "tiě", "路": "lù", "走": "zǒu",
+    "到": "dào", "在": "zài", "從": "cóng", "往": "wǎng", "左": "zuǒ", "右": "yòu", "前": "qián", "後": "hòu",
+    "早": "zǎo", "午": "wǔ", "下": "xià", "現": "xiàn", "點": "diǎn", "分": "fēn", "鐘": "zhōng", "年": "nián",
+    "歲": "suì", "幾": "jǐ", "二": "èr", "三": "sān", "四": "sì", "六": "liù", "七": "qī", "八": "bā", "九": "jiǔ", "十": "shí",
+    "百": "bǎi", "千": "qiān", "萬": "wàn", "塊": "kuài", "元": "yuán", "支": "zhī", "手": "shǒu", "水": "shuǐ",
+    "果": "guǒ", "牛": "niú", "肉": "ròu", "麵": "miàn", "包": "bāo", "冰": "bīng", "甜": "tián", "辣": "là",
+    "說": "shuō", "話": "huà", "語": "yǔ", "漢": "Hàn", "繁": "fán", "體": "tǐ", "寫": "xiě", "讀": "dú",
+    "工": "gōng", "作": "zuò", "公": "gōng", "司": "sī", "校": "xiào", "先": "xiān", "小": "xiǎo", "他": "tā",
+    "她": "tā", "們": "men", "誰": "shéi", "怎": "zěn", "樣": "yàng", "為": "wèi", "因": "yīn", "所": "suǒ",
+    "但": "dàn", "還": "hái", "真": "zhēn", "最": "zuì", "更": "gèng", "比": "bǐ", "跟": "gēn", "給": "gěi",
+    "找": "zhǎo", "知道": "zhīdào", "知": "zhī", "道": "dào", "認": "rèn", "識": "shí", "興": "xìng", "幫": "bāng",
+    "忙": "máng", "對": "duì", "不起": "buqǐ", "關": "guān", "係": "xì", "旅": "lǚ", "行": "xíng", "遊": "yóu",
+    "愛": "ài", "心": "xīn", "全": "quán", "親": "qīn", "切": "qiè", "夜": "yè", "市": "shì"
   };
+
+  function generateSentencePinyin(zhText) {
+    const trad = toTraditional((zhText || "").trim());
+    if (!trad) return "";
+    // Match known sentences first
+    const exactSent = SENTENCES_DB.find((s) => s.zh === trad);
+    if (exactSent) return exactSent.py;
+    const exactVocab = VOCAB_DB.find((v) => v.hz === trad);
+    if (exactVocab) return exactVocab.py;
+
+    const analysis = analyzeSentenceTones(trad);
+    let idx = 0;
+    const out = [];
+    for (const ch of Array.from(trad)) {
+      if (/[，。？！、；：,.?!]/.test(ch)) {
+        if (out.length > 0) {
+          out[out.length - 1] = out[out.length - 1] + ch;
+        } else {
+          out.push(ch);
+        }
+      } else if (!/\s/.test(ch)) {
+        const analyzed = analysis.items[idx++];
+        out.push((analyzed && analyzed.py) || CHAR_PINYIN_MAP[ch] || ch);
+      }
+    }
+    return out.join(" ");
+  }
+
+  const TONE_VOWEL_TABLE = {
+    a: ["a", "ā", "á", "ǎ", "à"],
+    e: ["e", "ē", "é", "ě", "è"],
+    i: ["i", "ī", "í", "ǐ", "ì"],
+    o: ["o", "ō", "ó", "ǒ", "ò"],
+    u: ["u", "ū", "ú", "ǔ", "ù"],
+    v: ["ü", "ǖ", "ǘ", "ǚ", "ǜ"]
+  };
+
+  function replaceSyllableTone(syllable, targetTone) {
+    if (!syllable) return syllable;
+    const lower = syllable
+      .replace(/[āáǎà]/g, "a")
+      .replace(/[ēéěè]/g, "e")
+      .replace(/[īíǐì]/g, "i")
+      .replace(/[ōóǒò]/g, "o")
+      .replace(/[ūúǔù]/g, "u")
+      .replace(/[ǖǘǚǜü]/g, "v");
+
+    // Standard Pinyin tone placement rules: a/e always takes tone; in 'ou', 'o' takes tone; otherwise second vowel in diphthong
+    let vowelChar = "";
+    let pos = -1;
+    if (lower.includes("a")) {
+      vowelChar = "a";
+      pos = lower.indexOf("a");
+    } else if (lower.includes("e")) {
+      vowelChar = "e";
+      pos = lower.indexOf("e");
+    } else if (lower.includes("ou")) {
+      vowelChar = "o";
+      pos = lower.indexOf("o");
+    } else {
+      for (let i = lower.length - 1; i >= 0; i--) {
+        if ("iouv".includes(lower[i])) {
+          vowelChar = lower[i];
+          pos = i;
+          break;
+        }
+      }
+    }
+    if (pos === -1 || !TONE_VOWEL_TABLE[vowelChar]) return syllable;
+    const replacement = TONE_VOWEL_TABLE[vowelChar][targetTone] || vowelChar;
+    const res = lower.slice(0, pos) + replacement + lower.slice(pos + 1);
+    return res.replace(/v/g, "ü");
+  }
+
+  // Generates 3 plausible tone/pinyin minimal-pair distractors for a given Pinyin string
+  function makePinyinToneDistractors(correctPy) {
+    const clean = (correctPy || "").trim();
+    if (!clean) return ["qīngwèn", "qíngwén", "qìngwěn"];
+    // Split into syllables by space orapostrophe or common boundary
+    const parts = clean.split(/\s+/);
+    const candidates = new Set();
+
+    const tones = [1, 2, 3, 4];
+    // Variant 1: shift first syllable tone
+    for (const t of tones) {
+      const pCopy = parts.slice();
+      pCopy[0] = replaceSyllableTone(pCopy[0], t);
+      const joined = pCopy.join(" ");
+      if (joined.toLowerCase() !== clean.toLowerCase()) candidates.add(joined);
+    }
+    // Variant 2: shift last syllable tone or second half of compound syllable
+    for (const t of tones) {
+      if (parts.length > 1) {
+        const pCopy = parts.slice();
+        pCopy[pCopy.length - 1] = replaceSyllableTone(pCopy[pCopy.length - 1], t);
+        const joined = pCopy.join(" ");
+        if (joined.toLowerCase() !== clean.toLowerCase()) candidates.add(joined);
+      } else {
+        // Single compound word like qǐngwèn -> split roughly in half if 2 vowel groups exist
+        const half = Math.ceil(clean.length / 2);
+        const firstHalf = clean.slice(0, half);
+        const secondHalf = replaceSyllableTone(clean.slice(half), t);
+        const joined = firstHalf + secondHalf;
+        if (joined.toLowerCase() !== clean.toLowerCase()) candidates.add(joined);
+      }
+    }
+    // Variant 3: shift both first and last
+    for (const t of [1, 4, 2, 3]) {
+      const pCopy = parts.map((p, idx) => replaceSyllableTone(p, ((t + idx) % 4) + 1));
+      const joined = pCopy.join(" ");
+      if (joined.toLowerCase() !== clean.toLowerCase()) candidates.add(joined);
+    }
+
+    const arr = Array.from(candidates);
+    while (arr.length < 3) {
+      arr.push(clean + (arr.length === 0 ? " (T1)" : arr.length === 1 ? " (T2)" : " (T4)"));
+    }
+    return arr.slice(0, 3);
+  }
+
+  const SANDHI_QUIZ_DB = [
+    {
+      hz: "你好",
+      basePy: "nǐ hǎo (T3 + T3)",
+      spokenPy: "ní hǎo (T2 + T3)",
+      vi: "Xin chào",
+      rule: "Hai Thanh 3 (ˇ + ˇ) đi liền nhau ➔ chữ đầu biến điệu đọc thành Thanh 2 (ˊ): ní hǎo.",
+      options: ["ní hǎo (Thanh 2 + Thanh 3)", "nǐ hǎo (Giữ nguyên hai Thanh 3)", "nì hǎo (Thanh 4 + Thanh 3)", "nī hǎo (Thanh 1 + Thanh 3)"],
+      correctIdx: 0
+    },
+    {
+      hz: "小姐",
+      basePy: "xiǎo jiě (T3 + T3)",
+      spokenPy: "xiáo jiě (T2 + T3)",
+      vi: "Cô, tiểu thư",
+      rule: "Hai Thanh 3 『小姐』(xiǎo + jiě) đi liền nhau ➔ 『小』 nâng lên Thanh 2: xiáo jiě.",
+      options: ["xiáo jiě (Thanh 2 + Thanh 3)", "xiǎo jiě (Hai Thanh 3 giữ nguyên)", "xiào jiě (Thanh 4 + Thanh 3)", "xiāo jiē (Hai Thanh 1)"],
+      correctIdx: 0
+    },
+    {
+      hz: "一個",
+      basePy: "yī ge / yī gè",
+      spokenPy: "yí ge (T2 + Thanh nhẹ)",
+      vi: "Một cái / một người",
+      rule: "Chữ 『一』(yī) đứng trước chữ gốc Thanh 4 『個』(gè) ➔ biến điệu đọc thành Thanh 2: yí ge.",
+      options: ["yí ge (Thanh 2 + Thanh nhẹ/T4)", "yī ge (Giữ nguyên Thanh 1)", "yì ge (Thanh 4 + Thanh nhẹ)", "yǐ ge (Thanh 3 + Thanh nhẹ)"],
+      correctIdx: 0
+    },
+    {
+      hz: "一共",
+      basePy: "yī gòng (T1 + T4)",
+      spokenPy: "yí gòng (T2 + T4)",
+      vi: "Tổng cộng",
+      rule: "Chữ 『一』(yī) đứng trước Thanh 4 『共』(gòng) ➔ biến điệu thành Thanh 2: yí gòng.",
+      options: ["yí gòng (Thanh 2 + Thanh 4)", "yī gòng (Thanh 1 + Thanh 4)", "yì gòng (Thanh 4 + Thanh 4)", "yǐ gòng (Thanh 3 + Thanh 4)"],
+      correctIdx: 0
+    },
+    {
+      hz: "一起",
+      basePy: "yī qǐ (T1 + T3)",
+      spokenPy: "yì qǐ (T4 + T3)",
+      vi: "Cùng nhau",
+      rule: "Chữ 『一』(yī) đứng trước Thanh 1, 2, 3 (『起』 qǐ là Thanh 3) ➔ biến điệu đọc thành Thanh 4: yì qǐ.",
+      options: ["yì qǐ (Thanh 4 + Thanh 3)", "yī qǐ (Thanh 1 + Thanh 3)", "yí qǐ (Thanh 2 + Thanh 3)", "yǐ qǐ (Thanh 3 + Thanh 3)"],
+      correctIdx: 0
+    },
+    {
+      hz: "不貴",
+      basePy: "bù guì (T4 + T4)",
+      spokenPy: "bú guì (T2 + T4)",
+      vi: "Không đắt",
+      rule: "Chữ 『不』(bù - Thanh 4) đứng trước một chữ Thanh 4 khác 『貴』(guì) ➔ biến điệu thành Thanh 2: bú guì.",
+      options: ["bú guì (Thanh 2 + Thanh 4)", "bù guì (Hai Thanh 4 giữ nguyên)", "bū guì (Thanh 1 + Thanh 4)", "bǔ guì (Thanh 3 + Thanh 4)"],
+      correctIdx: 0
+    },
+    {
+      hz: "打網球",
+      basePy: "dǎ wǎng qiú (T3 + T3 + T2)",
+      spokenPy: "dá wǎng qiú (T2 + T3 + T2)",
+      vi: "Đánh quần vợt",
+      rule: "Hai chữ đầu 『打網』(dǎ + wǎng) đều là Thanh 3 ➔ chữ 『打』 biến điệu thành Thanh 2: dá wǎng qiú.",
+      options: ["dá wǎng qiú (T2 + T3 + T2)", "dǎ wǎng qiú (T3 + T3 + T2)", "dà wàng qiú (T4 + T4 + T2)", "dā wāng qiú (T1 + T1 + T2)"],
+      correctIdx: 0
+    },
+    {
+      hz: "很好",
+      basePy: "hěn hǎo (T3 + T3)",
+      spokenPy: "hén hǎo (T2 + T3)",
+      vi: "Rất tốt / rất khỏe",
+      rule: "Hai Thanh 3 『很好』(hěn + hǎo) đi liền nhau ➔ 『很』 biến điệu đọc thành Thanh 2: hén hǎo.",
+      options: ["hén hǎo (Thanh 2 + Thanh 3)", "hěn hǎo (Hai Thanh 3 giữ nguyên)", "hèn hǎo (Thanh 4 + Thanh 3)", "hēn hāo (Hai Thanh 1)"],
+      correctIdx: 0
+    }
+  ];
 
   function detectToneNumber(py) {
     if (!py) return 0;
@@ -652,6 +872,7 @@ window.CurriculumDB = (function () {
       const baseTone = detectToneNumber(py);
       return { ch, py, baseTone, spokenTone: baseTone, sandhiRule: "" };
     });
+
 
     const sandhiAlerts = [];
     for (let i = 0; i < items.length - 1; i++) {
@@ -1087,8 +1308,13 @@ window.CurriculumDB = (function () {
     DETECTIVE_DB,
     CHAR_PINYIN_MAP,
     HOMOPHONE_GROUPS,
+    SANDHI_QUIZ_DB,
     toTraditional,
     getWordEtymology,
-    analyzeSentenceTones
+    analyzeSentenceTones,
+    generateSentencePinyin,
+    makePinyinToneDistractors,
+    detectToneNumber
   };
 })();
+

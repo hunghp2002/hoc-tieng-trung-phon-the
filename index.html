@@ -99,7 +99,9 @@
         <div class="card flashcard-hero">
           <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span id="vc-tag" class="tag tag-primary">Bài 1 • Phần 1</span>
-            <div style="display:flex;align-items:center;gap:6px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <button id="vc-mask-py-btn" onclick="App.toggleMaskPinyin()" class="tag" title="Tự che Pinyin trên thẻ từ để tự nhẩm phiên âm">🙈 Che Pinyin</button>
+              <button id="vc-mask-vi-btn" onclick="App.toggleMaskMeaning()" class="tag" title="Tự che Âm Hán-Việt &amp; Nghĩa tiếng Việt để tự kiểm tra trí nhớ">🙈 Che Nghĩa</button>
               <button id="vc-bookmark-btn" onclick="App.toggleCurrentBookmark()" class="tag">☆ Lưu từ khó</button>
               <button id="vc-autoplay-btn" onclick="App.toggleAutoPlayVocab()" class="btn btn-sm btn-subtle">🎧 Nghe tự động</button>
               <span id="vc-counter" class="tag">1 / 50</span>
@@ -109,9 +111,9 @@
           <div id="vc-scene" style="margin-top:12px;"></div>
           <div id="vc-hanzi" class="hanzi-display">請問</div>
           <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">👆 Chạm vào từng chữ Hán ở trên để xem 3 câu ví dụ sử dụng riêng với chữ đó</div>
-          <div id="vc-pinyin" class="pinyin-display">qǐngwèn</div>
-          <div id="vc-hv" class="hv-badge">Âm Hán-Việt: THỈNH VẤN</div>
-          <div id="vc-meaning" class="meaning-display">Xin hỏi</div>
+          <div id="vc-pinyin" onclick="App.revealMaskedField('pinyin')" class="pinyin-display">qǐngwèn</div>
+          <div id="vc-hv" onclick="App.revealMaskedField('meaning')" class="hv-badge">Âm Hán-Việt: THỈNH VẤN</div>
+          <div id="vc-meaning" onclick="App.revealMaskedField('meaning')" class="meaning-display">Xin hỏi</div>
 
           <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:6px;">
             <button onclick="App.speakCurrentVocab('female', false)" class="btn btn-sm btn-primary">👩 Giọng Nữ (雅婷)</button>
@@ -289,12 +291,13 @@
       <div class="stage-header">
         <div class="stage-title-group">
           <h2>Bước 3: 口說 Phòng luyện nói, Biểu đồ thanh điệu &amp; Shadowing</h2>
-          <p>Xem bản đồ 4 thanh điệu + quy tắc biến điệu tự động, đọc đuổi Shadowing và thu âm chấm từng chữ.</p>
+          <p>Xem bản đồ 4 thanh điệu + quy tắc biến điệu tự động, đọc đuổi Shadowing, thu âm chấm từng chữ hoặc tự nhập câu bất kỳ để luyện nói.</p>
         </div>
-        <div class="segmented">
+        <div class="segmented" style="flex-wrap:wrap;">
           <button id="spk-sub-sentence" onclick="App.setSpeakSubMode('sentence')" class="seg-btn active">🗣️ Luyện câu</button>
           <button id="spk-sub-word" onclick="App.setSpeakSubMode('word')" class="seg-btn">🔤 Luyện từ</button>
           <button id="spk-sub-roleplay" onclick="App.setSpeakSubMode('roleplay')" class="seg-btn">🎭 Hội thoại</button>
+          <button id="spk-sub-custom" onclick="App.setSpeakSubMode('custom')" class="seg-btn">✍️ Tự nhập câu</button>
         </div>
       </div>
 
@@ -302,12 +305,34 @@
         <!-- Top Item Navigation -->
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
           <span id="spk-tag" class="tag tag-primary">Bài 1 (P.1) • Luyện nói câu</span>
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.toggleCustomSpeakComposer()" class="btn btn-sm btn-outline">✍️ Tự nhập câu bất kỳ</button>
             <a id="spk-open-https-top" href="https://hunghp2002.github.io/hoc-tieng-trung-phon-the/" target="_blank" rel="noopener" class="btn btn-sm btn-outline hidden">🔗 Mở ở tab riêng (HTTPS) để dùng Micro</a>
             <button onclick="App.stepSpeak(-1)" class="btn btn-sm btn-outline">⬅ Trước</button>
             <span id="spk-counter" class="tag">Mục 1 / 9</span>
             <button onclick="App.stepSpeak(1)" class="btn btn-sm btn-outline">Tiếp ➔</button>
           </div>
+        </div>
+
+        <!-- Custom Sentence Free-Input Composer -->
+        <div id="spk-custom-box" class="custom-speak-composer hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:14px;color:var(--primary-text);">✍️ Tự nhập câu tiếng Trung bất kỳ để phân tích thanh điệu &amp; luyện nói (zh-TW)</strong>
+            <span style="font-size:12px;color:var(--text-secondary);">Tự động chuyển chữ Giản thể ➔ Phồn thể, tách Pinyin &amp; bắt quy tắc biến điệu</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <input id="spk-custom-zh-input" type="text" class="input-field hanzi" style="flex:1.6;min-width:240px;font-weight:700;" placeholder="Nhập câu tiếng Trung bất kỳ (VD: 我想去臺北夜市吃臺灣菜，喝珍珠奶茶！)..." onkeydown="if(event.key==='Enter') App.applyCustomSpeakSentence()" />
+            <input id="spk-custom-vi-input" type="text" class="input-field" style="flex:1;min-width:180px;" placeholder="Nghĩa tiếng Việt / ghi chú (tùy chọn)..." onkeydown="if(event.key==='Enter') App.applyCustomSpeakSentence()" />
+            <button onclick="App.applyCustomSpeakSentence()" class="btn btn-primary">🎯 Áp dụng câu này</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;">
+            <span style="color:var(--text-muted);font-weight:700;">💡 Gợi ý câu giao tiếp Đài Loan:</span>
+            <button onclick="App.pickSampleCustomSentence('我想去臺北夜市吃臺灣菜，喝珍珠奶茶！', 'Tôi muốn đi chợ đêm Đài Bắc ăn món Đài Loan và uống trà sữa trân châu!')" class="tag tag-primary">Chợ đêm Đài Bắc</button>
+            <button onclick="App.pickSampleCustomSentence('請問臺北火車站在哪裡？怎麼走？', 'Xin hỏi ga tàu hỏa Đài Bắc ở đâu? Đi như thế nào?')" class="tag">Hỏi đường ga Đài Bắc</button>
+            <button onclick="App.pickSampleCustomSentence('很高興認識你，我們一起練習說繁體中文吧！', 'Rất vui được làm quen với bạn, chúng mình cùng luyện nói tiếng Trung Phồn thể nhé!')" class="tag">Làm quen bạn mới</button>
+            <button onclick="App.pickSampleCustomSentence('老闆，我要一杯烏龍茶，不要太甜，謝謝！', 'Ông chủ ơi, cho tôi một ly trà Ô Long, đừng ngọt quá, cảm ơn!')" class="tag">Gọi đồ uống chuẩn Đài</button>
+          </div>
+          <div id="spk-custom-history" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;"></div>
         </div>
 
         <!-- Roleplay Partner Prompt -->
@@ -410,29 +435,80 @@
       <div class="stage-header">
         <div class="stage-title-group">
           <h2>Bước 4: 測驗 Kiểm tra phản xạ &amp; Tiến độ</h2>
-          <p>Củng cố trí nhớ dài hạn qua trò chơi ghép thẻ, bắt lỗi ngữ pháp và theo dõi từ vựng SRS.</p>
+          <p>Củng cố trí nhớ dài hạn qua ghép thẻ thuần Hán tự ⟷ Pinyin, kiểm tra Thanh điệu &amp; Pinyin, bắt lỗi câu và theo dõi SRS.</p>
         </div>
-        <div class="segmented">
+        <div class="segmented" style="flex-wrap:wrap;">
           <button id="tsub-match" onclick="App.setTestSubMode('match')" class="seg-btn active">🀄 Ghép thẻ</button>
+          <button id="tsub-tone" onclick="App.setTestSubMode('tone')" class="seg-btn">🎵 Thanh điệu &amp; Pinyin</button>
           <button id="tsub-detective" onclick="App.setTestSubMode('detective')" class="seg-btn">🕵️ Bắt lỗi câu</button>
           <button id="tsub-quiz" onclick="App.setTestSubMode('quiz')" class="seg-btn">⚡ Trắc nghiệm</button>
           <button id="tsub-progress" onclick="App.setTestSubMode('progress')" class="seg-btn">📊 Tiến độ</button>
         </div>
       </div>
 
-      <!-- 4A. Match Game -->
+      <!-- 4A. Match Game (Pure Traditional Hanzi ⟷ Pinyin, Difficulty 6/8/10, Timer & Combo) -->
       <div id="test-view-match" class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
           <div>
-            <strong style="font-size:16px;">Ghép cặp Chữ Hán Phồn Thể &amp; Nghĩa Tiếng Việt</strong>
-            <div style="font-size:13px;color:var(--text-secondary);">Chạm 1 thẻ chữ Hán và 1 thẻ nghĩa tương ứng trong phạm vi bài đang học.</div>
+            <strong style="font-size:16px;">Ghép cặp thuần Hán Tự Phồn Thể ⟷ Pinyin</strong>
+            <div style="font-size:13px;color:var(--text-secondary);">Chỉ ghép mặt chữ Hán Phồn thể với Pinyin tương ứng (bỏ hoàn toàn dịch nghĩa tiếng Việt và số bài).</div>
           </div>
-          <button onclick="App.initMatchGame()" class="btn btn-sm btn-outline">🔄 Đổi bộ thẻ</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="segmented">
+              <button id="match-diff-6" onclick="App.setMatchDifficulty(6)" class="seg-btn active">6 cặp</button>
+              <button id="match-diff-8" onclick="App.setMatchDifficulty(8)" class="seg-btn">8 cặp</button>
+              <button id="match-diff-10" onclick="App.setMatchDifficulty(10)" class="seg-btn">10 cặp</button>
+            </div>
+            <button onclick="App.initMatchGame()" class="btn btn-sm btn-outline">🔄 Đổi bộ thẻ</button>
+          </div>
         </div>
-        <div id="match-board" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;"></div>
+
+        <div class="match-toolbar">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="match-timer" class="match-stat-pill">⏱️ 00:00</span>
+            <span id="match-combo" class="match-stat-pill">🔥 Combo: x0</span>
+            <span id="match-max-combo" class="tag">Max Combo: x0</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="match-pairs-left" class="tag tag-primary">Đã ghép: 0 / 6 cặp</span>
+            <span id="match-best-time" class="tag tag-jade">🏆 Kỷ lục: —</span>
+          </div>
+        </div>
+
+        <div id="match-board" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:12px;"></div>
       </div>
 
-      <!-- 4B. Grammar Detective -->
+      <!-- 4B. Tone & Pinyin Test (Bài kiểm tra Thanh điệu & Pinyin) -->
+      <div id="test-view-tone" class="card hidden">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div class="segmented" style="flex-wrap:wrap;">
+            <button id="tmode-word" onclick="App.setToneQuizMode('word')" class="seg-btn active">🔤 Hán tự ➔ Pinyin &amp; Dấu thanh</button>
+            <button id="tmode-listen" onclick="App.setToneQuizMode('listen')" class="seg-btn">🎧 Nghe âm ➔ Chọn Pinyin</button>
+            <button id="tmode-sandhi" onclick="App.setToneQuizMode('sandhi')" class="seg-btn">🔄 Quy tắc Biến điệu (3+3, 一, 不)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="tq-score" class="tag tag-jade">Đúng 0 / 0</span>
+            <span id="tq-combo" class="tag tag-amber">🔥 Chuỗi: 0</span>
+            <button onclick="App.nextToneQuiz()" class="btn btn-sm btn-outline">Câu khác ➔</button>
+          </div>
+        </div>
+
+        <div class="prompt-box" style="text-align:center;">
+          <div id="tq-prompt-label" style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">CHỌN PINYIN &amp; THANH ĐIỆU CHÍNH XÁC CHO TỪ PHỒN THỂ SAU</div>
+          <div id="tq-hanzi" class="hanzi" style="font-size:44px;font-weight:900;line-height:1.2;">請問</div>
+          <div id="tq-sub-hint" style="font-size:14px;color:var(--text-secondary);font-weight:600;margin-top:4px;"></div>
+          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button onclick="App.speakToneQuizItem('female', false)" class="btn btn-sm btn-primary">👩 Nghe giọng Nữ</button>
+            <button onclick="App.speakToneQuizItem('male', false)" class="btn btn-sm btn-outline">👨 Nghe giọng Nam</button>
+            <button onclick="App.speakToneQuizItem(null, true)" class="btn btn-sm btn-subtle">🐢 Nghe chậm (0.7x)</button>
+          </div>
+        </div>
+
+        <div id="tq-options" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;"></div>
+        <div id="tq-feedback" class="card-compact hidden" style="margin-top:14px;"></div>
+      </div>
+
+      <!-- 4C. Grammar Detective -->
       <div id="test-view-detective" class="card hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
           <span id="det-tag" class="tag tag-primary">Bài 1 • Bắt lỗi ngữ pháp</span>
@@ -446,7 +522,7 @@
         <div id="det-feedback" class="card-compact hidden" style="margin-top:14px;"></div>
       </div>
 
-      <!-- 4C. Quick Quiz -->
+      <!-- 4D. Quick Quiz -->
       <div id="test-view-quiz" class="card hidden">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
           <span class="tag tag-jade" id="qq-score">Đúng 0 / 0 lượt</span>
@@ -460,7 +536,7 @@
         <div id="qq-feedback" class="card-compact hidden" style="margin-top:14px;"></div>
       </div>
 
-      <!-- 4D. Progress & Study Plan -->
+      <!-- 4E. Progress & Study Plan -->
       <div id="test-view-progress" class="card hidden">
         <h3 style="font-size:17px;font-weight:800;margin-bottom:14px;">Bảng tổng kết &amp; Thống kê ghi nhớ SRS</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-bottom:20px;">
@@ -484,9 +560,9 @@
         <div class="card-compact" style="background:var(--bg-subtle);">
           <div style="font-weight:800;margin-bottom:4px;">💡 Gợi ý phương pháp học nhanh &amp; nhớ lâu (當代中文課程 1):</div>
           <p style="font-size:13px;color:var(--text-secondary);">
-            1. Dùng <strong>Âm Hán-Việt + Chiết tự bộ thủ</strong> ở Bước 1 và viết thử 1 lần trên <strong>Ô Mễ Tự Cách</strong> để nhớ mặt chữ Phồn thể.<br />
+            1. Dùng <strong>Âm Hán-Việt + Chiết tự bộ thủ</strong> ở Bước 1, bật <strong>🙈 Che Pinyin / Che Nghĩa</strong> để tự nhẩm và viết thử trên <strong>Ô Mễ Tự Cách</strong>.<br />
             2. Đánh dấu những từ chưa nhớ vào mục <strong>Từ khó ⭐</strong> để lọc ôn riêng.<br />
-            3. Ở Bước 3, bấm <strong>🎧🎙️ Đọc đuổi Shadowing</strong> để bắt chước ngay cao độ và biến điệu của giáo viên Đài Loan.
+            3. Ở Bước 3, bấm <strong>🎧🎙️ Đọc đuổi Shadowing</strong> hoặc <strong>✍️ Tự nhập câu bất kỳ</strong> để luyện phát âm câu giao tiếp thực tế.
           </p>
         </div>
       </div>

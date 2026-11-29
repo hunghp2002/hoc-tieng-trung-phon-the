@@ -34,6 +34,12 @@ window.App = (function () {
     exampleQueryOverride: "",
     customSpeakItem: null,
 
+    // Flashcard self-masking (Active recall)
+    maskPinyin: false,
+    maskMeaning: false,
+    revealPinyinOnce: false,
+    revealMeaningOnce: false,
+
     // Hanzi Writing Pad state
     writeCharIdx: 0,
     writeShowGuide: true,
@@ -50,18 +56,49 @@ window.App = (function () {
     dictRevealed: false,
 
     // Step 3 Speak state
-    speakSubMode: "sentence", // "sentence" | "word" | "roleplay"
+    speakSubMode: "sentence", // "sentence" | "word" | "roleplay" | "custom"
     speakIdx: 0,
     charOverrides: {},
     dictationTimer: null,
     waveIdleTimer: null,
     isShadowing: false,
+    customSpeakOpen: false,
+    customSentencesHistory: [
+      {
+        zh: "我想去臺北夜市吃臺灣菜，喝珍珠奶茶！",
+        py: "Wǒ xiǎng qù Táiběi yèshì chī Táiwāncài, hē zhēnzhū nǎichá!",
+        vi: "Tôi muốn đi chợ đêm Đài Bắc ăn món Đài Loan và uống trà sữa trân châu!"
+      },
+      {
+        zh: "請問臺北火車站在哪裡？怎麼走？",
+        py: "Qǐngwèn Táiběi huǒchēzhàn zài nǎlǐ? Zěnme zǒu?",
+        vi: "Xin hỏi ga tàu hỏa Đài Bắc ở đâu? Đi như thế nào?"
+      }
+    ],
 
     // Step 4 Test state
-    testSubMode: "match", // "match" | "detective" | "quiz" | "progress"
+    testSubMode: "match", // "match" | "tone" | "detective" | "quiz" | "progress"
+    matchPairCount: 6, // 6 | 8 | 10
     matchCards: [],
     matchFirstIdx: null,
+    matchWrongPair: [],
     matchMatched: new Set(),
+    matchCombo: 0,
+    matchMaxCombo: 0,
+    matchMoves: 0,
+    matchSeconds: 0,
+    matchTimerInterval: null,
+    matchBestTimes: {}, // { 6: sec, 8: sec, 10: sec }
+
+    // Step 4B Tone & Pinyin Test state
+    toneQuizMode: "word", // "word" | "listen" | "sandhi"
+    toneQuizItem: null,
+    toneQuizAnswered: false,
+    toneQuizRight: 0,
+    toneQuizTotal: 0,
+    toneQuizCombo: 0,
+    sandhiQuizIdx: 0,
+
     detectiveIdx: 0,
     quizItem: null,
     quizOptions: [],
@@ -84,12 +121,22 @@ window.App = (function () {
     return a;
   }
 
+  function formatMMSS(totalSeconds) {
+    const sec = Math.max(0, Math.floor(totalSeconds || 0));
+    const m = String(Math.floor(sec / 60)).padStart(2, "0");
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
   // ==========================================================================
   // Navigation & Top Bar Synchronization
   // ==========================================================================
   function setStep(step) {
     Voice.playEffect("pop");
     stopAutoPlayVocab();
+    if (step !== "test" || ui.testSubMode !== "match") {
+      stopMatchTimer();
+    }
     if (Speech.getIsRecording()) {
       Speech.stopRecording(false);
     }
@@ -408,6 +455,33 @@ window.App = (function () {
     renderVocabStep();
   }
 
+  function toggleMaskPinyin() {
+    Voice.playEffect("pop");
+    ui.maskPinyin = !ui.maskPinyin;
+    ui.revealPinyinOnce = false;
+    renderVocabStep();
+  }
+
+  function toggleMaskMeaning() {
+    Voice.playEffect("pop");
+    ui.maskMeaning = !ui.maskMeaning;
+    ui.revealMeaningOnce = false;
+    renderVocabStep();
+  }
+
+  function revealMaskedField(field) {
+    if (field === "pinyin" && ui.maskPinyin) {
+      Voice.playEffect("pop");
+      ui.revealPinyinOnce = !ui.revealPinyinOnce;
+      if (ui.revealPinyinOnce) speakCurrentVocab();
+      renderVocabStep();
+    } else if (field === "meaning" && ui.maskMeaning) {
+      Voice.playEffect("pop");
+      ui.revealMeaningOnce = !ui.revealMeaningOnce;
+      renderVocabStep();
+    }
+  }
+
   function toggleAutoPlayVocab() {
     if (ui.autoPlayTimer) {
       stopAutoPlayVocab();
@@ -474,9 +548,54 @@ window.App = (function () {
           )
           .join("");
       }
-      if (el("vc-pinyin")) el("vc-pinyin").textContent = item.py;
-      if (el("vc-hv")) el("vc-hv").textContent = `Âm Hán-Việt: ${item.hv || "—"}`;
-      if (el("vc-meaning")) el("vc-meaning").textContent = item.vi;
+
+      // Sync Flashcard Self-Masking Buttons & Fields
+      const maskPyBtn = el("vc-mask-py-btn");
+      if (maskPyBtn) {
+        maskPyBtn.className = ui.maskPinyin ? "tag tag-amber" : "tag";
+        maskPyBtn.textContent = ui.maskPinyin ? "🙈 Đang che Pinyin" : "🙈 Che Pinyin";
+      }
+      const maskViBtn = el("vc-mask-vi-btn");
+      if (maskViBtn) {
+        maskViBtn.className = ui.maskMeaning ? "tag tag-amber" : "tag";
+        maskViBtn.textContent = ui.maskMeaning ? "🙈 Đang che Nghĩa" : "🙈 Che Nghĩa";
+      }
+
+      const pyEl = el("vc-pinyin");
+      if (pyEl) {
+        if (ui.maskPinyin && !ui.revealPinyinOnce) {
+          pyEl.className = "masked-reveal-box";
+          pyEl.textContent = "🔒 Đang che Pinyin • Bấm để hiện & nghe";
+        } else {
+          pyEl.className = "pinyin-display";
+          pyEl.style.cursor = ui.maskPinyin ? "pointer" : "default";
+          pyEl.title = ui.maskPinyin ? "Bấm để che lại Pinyin" : "";
+          pyEl.textContent = item.py;
+        }
+      }
+
+      const hvEl = el("vc-hv");
+      const viEl = el("vc-meaning");
+      if (ui.maskMeaning && !ui.revealMeaningOnce) {
+        if (hvEl) hvEl.classList.add("hidden");
+        if (viEl) {
+          viEl.className = "masked-reveal-box";
+          viEl.textContent = "🔒 Đang che Âm Hán-Việt & Nghĩa • Bấm để xem";
+        }
+      } else {
+        if (hvEl) {
+          hvEl.classList.remove("hidden");
+          hvEl.style.cursor = ui.maskMeaning ? "pointer" : "default";
+          hvEl.textContent = `Âm Hán-Việt: ${item.hv || "—"}`;
+        }
+        if (viEl) {
+          viEl.className = "meaning-display";
+          viEl.style.cursor = ui.maskMeaning ? "pointer" : "default";
+          viEl.title = ui.maskMeaning ? "Bấm để che lại Nghĩa" : "";
+          viEl.textContent = item.vi;
+        }
+      }
+
       renderCardExamplesBox(item);
 
       const etyNotes = DB.getWordEtymology(item.hz);
@@ -740,6 +859,8 @@ window.App = (function () {
     ui.vocabIdx = idx;
     ui.writeCharIdx = 0;
     ui.exampleQueryOverride = "";
+    ui.revealPinyinOnce = false;
+    ui.revealMeaningOnce = false;
     Store.state.stats.vocabReviewed++;
     if (Store.state.stats.vocabReviewed >= 2) Store.completeComebackTask("t1");
     syncTopBar();
@@ -1052,8 +1173,37 @@ window.App = (function () {
   // STEP 3: 口說 Phòng Luyện Nói, Biểu Đồ Thanh Điệu, Biến Điệu & Shadowing
   // ==========================================================================
   function getSpeakItems() {
+    if (ui.speakSubMode === "custom") {
+      const customList = ui.customSentencesHistory.map((c, idx) => ({
+        lesson: 1,
+        part: 1,
+        tag: `✍️ Câu tự nhập #${idx + 1} • Luyện nói tự do (zh-TW)`,
+        zh: c.zh,
+        py: c.py || DB.generateSentencePinyin(c.zh),
+        vi: c.vi || "Câu tiếng Trung Phồn thể tự nhập để luyện phát âm & thanh điệu",
+        tip: `Chú ý biểu đồ thanh điệu và quy tắc biến điệu tự động cho câu 『${c.zh}』.`
+      }));
+      if (ui.customSpeakItem) {
+        return [
+          ui.customSpeakItem,
+          ...customList.filter((x) => x.zh !== ui.customSpeakItem.zh)
+        ];
+      }
+      return customList;
+    }
     if (ui.customSpeakItem) {
-      return [ui.customSpeakItem, ...Store.getSentences().map((s) => ({ lesson: s.lesson, part: s.part, tag: s.tag, zh: s.zh, py: s.py, vi: s.vi, tip: s.hint }))];
+      return [
+        ui.customSpeakItem,
+        ...Store.getSentences().map((s) => ({
+          lesson: s.lesson,
+          part: s.part,
+          tag: s.tag,
+          zh: s.zh,
+          py: s.py,
+          vi: s.vi,
+          tip: s.hint
+        }))
+      ];
     }
     if (ui.speakSubMode === "word") {
       return Store.getVocab().map((w) => ({
@@ -1098,10 +1248,98 @@ window.App = (function () {
     ui.customSpeakItem = null;
     ui.speakSubMode = mode;
     ui.speakIdx = 0;
-    ["sentence", "word", "roleplay"].forEach((m) => {
+    if (mode === "custom") {
+      ui.customSpeakOpen = true;
+    }
+    ["sentence", "word", "roleplay", "custom"].forEach((m) => {
       el("spk-sub-" + m)?.classList.toggle("active", m === mode);
     });
     renderSpeakStep();
+    if (mode === "custom") {
+      setTimeout(() => el("spk-custom-zh-input")?.focus(), 60);
+    }
+  }
+
+  function toggleCustomSpeakComposer() {
+    Voice.playEffect("pop");
+    ui.customSpeakOpen = !ui.customSpeakOpen;
+    el("spk-custom-box")?.classList.toggle("hidden", !ui.customSpeakOpen);
+    if (ui.customSpeakOpen) {
+      renderCustomSpeakHistory();
+      setTimeout(() => el("spk-custom-zh-input")?.focus(), 60);
+    }
+  }
+
+  function pickSampleCustomSentence(zh, vi) {
+    if (el("spk-custom-zh-input")) el("spk-custom-zh-input").value = zh;
+    if (el("spk-custom-vi-input")) el("spk-custom-vi-input").value = vi || "";
+    applyCustomSpeakSentence(zh, vi);
+  }
+
+  function applyCustomSpeakSentence(zhOverride, viOverride) {
+    const rawZh =
+      zhOverride !== undefined
+        ? zhOverride
+        : (el("spk-custom-zh-input")?.value || "").trim();
+    const rawVi =
+      viOverride !== undefined
+        ? viOverride
+        : (el("spk-custom-vi-input")?.value || "").trim();
+
+    const tradZh = DB.toTraditional(rawZh);
+    if (!tradZh) {
+      Voice.playEffect("wrong");
+      if (el("spk-status")) {
+        el("spk-status").textContent = "⚠️ Hãy nhập ít nhất 1 chữ Hán vào ô Tự nhập câu để bắt đầu luyện nói!";
+      }
+      el("spk-custom-zh-input")?.focus();
+      return;
+    }
+
+    const autoPy = DB.generateSentencePinyin(tradZh);
+    const meaningText =
+      rawVi || "Câu tiếng Trung Phồn thể tự chọn để luyện phát âm & thanh điệu";
+
+    // Add to history (deduplicated)
+    ui.customSentencesHistory = [
+      { zh: tradZh, py: autoPy, vi: meaningText },
+      ...ui.customSentencesHistory.filter((c) => c.zh !== tradZh)
+    ].slice(0, 6);
+
+    ui.customSpeakItem = {
+      lesson: 1,
+      part: 1,
+      tag: "✍️ Câu tự nhập • Luyện nói tự do (zh-TW)",
+      zh: tradZh,
+      py: autoPy,
+      vi: meaningText,
+      tip: `Đọc rõ từng chữ Hán trong câu 『${tradZh}』, chú ý các thẻ cảnh báo biến điệu (nếu có) ở trên.`
+    };
+    ui.speakSubMode = "custom";
+    ui.speakIdx = 0;
+    ui.customSpeakOpen = true;
+    if (el("spk-custom-zh-input")) el("spk-custom-zh-input").value = tradZh;
+    Voice.playEffect("pop");
+    renderSpeakStep();
+    Voice.speak(tradZh);
+  }
+
+  function renderCustomSpeakHistory() {
+    const wrap = el("spk-custom-history");
+    if (!wrap) return;
+    if (!ui.customSentencesHistory.length) {
+      wrap.innerHTML = "";
+      return;
+    }
+    wrap.innerHTML =
+      `<span style="font-size:12px;color:var(--text-muted);font-weight:700;">🕒 Câu đã nhập gần đây:</span>` +
+      ui.customSentencesHistory
+        .map((c, idx) => {
+          const safeZh = (c.zh || "").replace(/'/g, "\\'");
+          const safeVi = (c.vi || "").replace(/'/g, "\\'");
+          return `<button onclick="App.pickSampleCustomSentence('${safeZh}', '${safeVi}')" class="tag hanzi" title="${c.py}">${idx + 1}. ${c.zh}</button>`;
+        })
+        .join("");
   }
 
   function renderSpeakTargetChars(zhText, activeCharIdx = -1) {
@@ -1165,9 +1403,14 @@ window.App = (function () {
     const item = list[ui.speakIdx];
     ui.charOverrides = {};
 
-    ["sentence", "word", "roleplay"].forEach((m) => {
+    ["sentence", "word", "roleplay", "custom"].forEach((m) => {
       el("spk-sub-" + m)?.classList.toggle("active", m === ui.speakSubMode);
     });
+
+    el("spk-custom-box")?.classList.toggle("hidden", !ui.customSpeakOpen && ui.speakSubMode !== "custom");
+    if (ui.customSpeakOpen || ui.speakSubMode === "custom") {
+      renderCustomSpeakHistory();
+    }
 
     if (el("spk-tag")) el("spk-tag").textContent = item.tag;
     if (el("spk-counter")) el("spk-counter").textContent = `Mục ${ui.speakIdx + 1} / ${list.length}`;
@@ -1525,8 +1768,11 @@ window.App = (function () {
   // ==========================================================================
   function setTestSubMode(mode) {
     Voice.playEffect("pop");
+    if (mode !== "match") {
+      stopMatchTimer();
+    }
     ui.testSubMode = mode;
-    ["match", "detective", "quiz", "progress"].forEach((m) => {
+    ["match", "tone", "detective", "quiz", "progress"].forEach((m) => {
       el("tsub-" + m)?.classList.toggle("active", m === mode);
       el("test-view-" + m)?.classList.toggle("hidden", m !== mode);
     });
@@ -1534,14 +1780,22 @@ window.App = (function () {
   }
 
   function renderTestStep() {
-    ["match", "detective", "quiz", "progress"].forEach((m) => {
+    ["match", "tone", "detective", "quiz", "progress"].forEach((m) => {
       el("tsub-" + m)?.classList.toggle("active", m === ui.testSubMode);
       el("test-view-" + m)?.classList.toggle("hidden", m !== ui.testSubMode);
     });
 
     if (ui.testSubMode === "match") {
       if (!ui.matchCards.length) initMatchGame();
-      else renderMatchBoard();
+      else {
+        if (ui.matchMatched.size < ui.matchCards.length && !ui.matchTimerInterval) {
+          startMatchTimer();
+        }
+        renderMatchBoard();
+      }
+    } else if (ui.testSubMode === "tone") {
+      if (!ui.toneQuizItem) nextToneQuiz();
+      else renderToneQuiz();
     } else if (ui.testSubMode === "detective") {
       renderDetectiveQuestion();
     } else if (ui.testSubMode === "quiz") {
@@ -1552,44 +1806,143 @@ window.App = (function () {
     }
   }
 
+  // --------------------------------------------------------------------------
+  // 4A. Pure Traditional Hanzi ⟷ Pinyin Match Game (6/8/10 pairs, Timer, Combo)
+  // --------------------------------------------------------------------------
+  function setMatchDifficulty(pairCount) {
+    Voice.playEffect("pop");
+    ui.matchPairCount = [6, 8, 10].includes(Number(pairCount)) ? Number(pairCount) : 6;
+    initMatchGame();
+  }
+
+  function startMatchTimer() {
+    stopMatchTimer();
+    ui.matchTimerInterval = setInterval(() => {
+      if (ui.currentStep !== "test" || ui.testSubMode !== "match") return;
+      if (ui.matchCards.length > 0 && ui.matchMatched.size < ui.matchCards.length) {
+        ui.matchSeconds++;
+        if (el("match-timer")) {
+          el("match-timer").textContent = `⏱️ ${formatMMSS(ui.matchSeconds)}`;
+        }
+      }
+    }, 1000);
+  }
+
+  function stopMatchTimer() {
+    if (ui.matchTimerInterval) {
+      clearInterval(ui.matchTimerInterval);
+      ui.matchTimerInterval = null;
+    }
+  }
+
+  function updateMatchToolbarUI() {
+    const pairTarget = ui.matchPairCount || 6;
+    [6, 8, 10].forEach((n) => {
+      el("match-diff-" + n)?.classList.toggle("active", n === pairTarget);
+    });
+
+    if (el("match-timer")) {
+      el("match-timer").textContent = `⏱️ ${formatMMSS(ui.matchSeconds)}`;
+    }
+    const comboEl = el("match-combo");
+    if (comboEl) {
+      comboEl.textContent = `🔥 Combo: x${ui.matchCombo}`;
+      comboEl.classList.toggle("combo-hot", ui.matchCombo >= 2);
+    }
+    if (el("match-max-combo")) {
+      el("match-max-combo").textContent = `Max Combo: x${ui.matchMaxCombo}`;
+    }
+    const totalPairs = Math.max(1, Math.floor(ui.matchCards.length / 2));
+    const donePairs = Math.floor(ui.matchMatched.size / 2);
+    if (el("match-pairs-left")) {
+      el("match-pairs-left").textContent = `Đã ghép: ${donePairs} / ${totalPairs} cặp`;
+    }
+    const bestSec = ui.matchBestTimes[pairTarget];
+    if (el("match-best-time")) {
+      el("match-best-time").textContent = bestSec
+        ? `🏆 Kỷ lục (${pairTarget} cặp): ${formatMMSS(bestSec)}`
+        : `🏆 Kỷ lục (${pairTarget} cặp): —`;
+    }
+  }
+
   function initMatchGame() {
-    const pool = shuffle(Store.getVocab()).slice(0, 6);
+    const pairTarget = ui.matchPairCount || 6;
+    let pool = shuffle(Store.getVocab());
+    if (pool.length < pairTarget) {
+      const existingIds = new Set(pool.map((w) => w.id));
+      const extras = shuffle(DB.VOCAB_DB.filter((w) => !existingIds.has(w.id)));
+      pool = pool.concat(extras);
+    }
+    pool = pool.slice(0, pairTarget);
+
+    // Pure Traditional Hanzi ⟷ Pinyin pairs (NO Vietnamese meaning, NO lesson number)
     const cards = [];
     pool.forEach((w) => {
-      cards.push({ id: w.id, type: "hz", label: w.hz, sub: `${w.py} [${w.hv || ""}]`, hz: w.hz });
-      cards.push({ id: w.id, type: "vi", label: w.vi, sub: `Bài ${w.lesson}`, hz: w.hz });
+      cards.push({ id: w.id, type: "hz", label: w.hz, hz: w.hz });
+      cards.push({ id: w.id, type: "py", label: w.py, hz: w.hz });
     });
+
     ui.matchCards = shuffle(cards);
     ui.matchFirstIdx = null;
+    ui.matchWrongPair = [];
     ui.matchMatched = new Set();
+    ui.matchCombo = 0;
+    ui.matchMaxCombo = 0;
+    ui.matchMoves = 0;
+    ui.matchSeconds = 0;
+    startMatchTimer();
     renderMatchBoard();
   }
 
   function renderMatchBoard() {
+    updateMatchToolbarUI();
     const board = el("match-board");
     if (!board) return;
+
     if (ui.matchMatched.size === ui.matchCards.length && ui.matchCards.length > 0) {
+      stopMatchTimer();
+      const totalPairs = Math.floor(ui.matchCards.length / 2);
+      const prevBest = ui.matchBestTimes[totalPairs];
+      if (!prevBest || ui.matchSeconds < prevBest) {
+        ui.matchBestTimes[totalPairs] = ui.matchSeconds;
+      }
+      updateMatchToolbarUI();
+      const acc = ui.matchMoves > 0 ? Math.round((totalPairs / ui.matchMoves) * 100) : 100;
       board.innerHTML = `
-        <div style="grid-column:1/-1;text-align:center;padding:24px;">
-          <div style="font-size:18px;font-weight:800;color:var(--jade);margin-bottom:8px;">🎉 Hoàn thành ghép cặp xuất sắc!</div>
-          <button onclick="App.initMatchGame()" class="btn btn-primary">🔄 Chơi ván mới</button>
+        <div style="grid-column:1/-1;text-align:center;padding:26px 20px;background:var(--jade-soft);border:1px solid var(--jade-border);border-radius:var(--radius-lg);">
+          <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự Phồn thể ⟷ Pinyin!</div>
+          <div style="font-size:14px;color:var(--text-secondary);margin-bottom:14px;">
+            ⏱️ Thời gian: <b>${formatMMSS(ui.matchSeconds)}</b> • 🔥 Chuỗi Combo cao nhất: <b>x${ui.matchMaxCombo}</b> • 🎯 Độ chính xác: <b>${acc}%</b>
+          </div>
+          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.initMatchGame()" class="btn btn-primary">🔄 Chơi lại (${totalPairs} cặp)</button>
+            <button onclick="App.setMatchDifficulty(6)" class="btn btn-outline">6 cặp</button>
+            <button onclick="App.setMatchDifficulty(8)" class="btn btn-outline">8 cặp</button>
+            <button onclick="App.setMatchDifficulty(10)" class="btn btn-outline">10 cặp</button>
+          </div>
         </div>`;
       return;
     }
+
     board.innerHTML = ui.matchCards
       .map((c, idx) => {
         const done = ui.matchMatched.has(idx);
         const picked = ui.matchFirstIdx === idx;
+        const isWrong = ui.matchWrongPair.includes(idx);
+        const stateCls = done
+          ? "is-matched"
+          : isWrong
+          ? "is-wrong"
+          : picked
+          ? "is-picked"
+          : "";
         return `
-        <button onclick="App.pickMatchCard(${idx})" ${done ? "disabled" : ""} class="card-compact" style="text-align:center;padding:16px 12px;border-color:${
-          picked ? "var(--primary)" : done ? "var(--jade-border)" : "var(--border)"
-        };background:${
-          picked ? "var(--primary-soft)" : done ? "var(--jade-soft)" : "var(--surface)"
-        };">
+        <button onclick="App.pickMatchCard(${idx})" ${done ? "disabled" : ""} class="match-card-btn ${stateCls}">
           <div class="${c.type === "hz" ? "hanzi" : ""}" style="font-size:${
-          c.type === "hz" ? "22px" : "14px"
-        };font-weight:800;">${c.label}</div>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${c.sub}</div>
+          c.type === "hz" ? "26px" : "17px"
+        };font-weight:${c.type === "hz" ? "900" : "800"};color:${
+          c.type === "py" && !picked && !done ? "var(--primary)" : "inherit"
+        };">${c.label}</div>
         </button>`;
       })
       .join("");
@@ -1597,6 +1950,9 @@ window.App = (function () {
 
   function pickMatchCard(idx) {
     if (ui.matchMatched.has(idx) || ui.matchFirstIdx === idx) return;
+    if (ui.matchWrongPair.length > 0) {
+      ui.matchWrongPair = [];
+    }
     const card = ui.matchCards[idx];
     if (card.type === "hz") Voice.speak(card.hz);
     else Voice.playEffect("pop");
@@ -1607,19 +1963,237 @@ window.App = (function () {
       return;
     }
 
-    const first = ui.matchCards[ui.matchFirstIdx];
+    const firstIdx = ui.matchFirstIdx;
+    const first = ui.matchCards[firstIdx];
+    ui.matchFirstIdx = null;
+    ui.matchMoves++;
+
     if (first.id === card.id && first.type !== card.type) {
+      ui.matchCombo++;
+      if (ui.matchCombo > ui.matchMaxCombo) {
+        ui.matchMaxCombo = ui.matchCombo;
+      }
       Voice.playEffect("win");
-      ui.matchMatched.add(ui.matchFirstIdx);
+      Voice.speak(card.hz);
+      ui.matchMatched.add(firstIdx);
       ui.matchMatched.add(idx);
       Store.state.stats.quizRight++;
       Store.state.stats.quizTotal++;
+      renderMatchBoard();
     } else {
+      ui.matchCombo = 0;
       Voice.playEffect("wrong");
       Store.state.stats.quizTotal++;
+      ui.matchWrongPair = [firstIdx, idx];
+      renderMatchBoard();
+      setTimeout(() => {
+        ui.matchWrongPair = [];
+        renderMatchBoard();
+      }, 420);
     }
-    ui.matchFirstIdx = null;
-    renderMatchBoard();
+  }
+
+  // --------------------------------------------------------------------------
+  // 4B. Tone & Pinyin Test (Bài kiểm tra Thanh điệu & Pinyin)
+  // --------------------------------------------------------------------------
+  function getToneSequenceLabel(pyStr) {
+    const syllables = (pyStr || "").trim().split(/\s+/);
+    const labels = syllables.map((s) => {
+      const t = DB.detectToneNumber(s);
+      return t === 1 ? "T1 ˉ" : t === 2 ? "T2 ˊ" : t === 3 ? "T3 ˇ" : t === 4 ? "T4 ˋ" : "T0 ·";
+    });
+    return labels.join(" + ");
+  }
+
+  function setToneQuizMode(mode) {
+    Voice.playEffect("pop");
+    ui.toneQuizMode = mode;
+    ["word", "listen", "sandhi"].forEach((m) => {
+      el("tmode-" + m)?.classList.toggle("active", m === mode);
+    });
+    nextToneQuiz();
+  }
+
+  function nextToneQuiz() {
+    ui.toneQuizAnswered = false;
+    if (ui.toneQuizMode === "sandhi") {
+      const list = DB.SANDHI_QUIZ_DB;
+      const raw = list[ui.sandhiQuizIdx % list.length];
+      ui.sandhiQuizIdx = (ui.sandhiQuizIdx + 1) % list.length;
+      const correctOpt = raw.options[raw.correctIdx];
+      const shuffledOpts = shuffle(raw.options);
+      ui.toneQuizItem = {
+        mode: "sandhi",
+        hz: raw.hz,
+        vi: raw.vi,
+        basePy: raw.basePy,
+        correctOpt,
+        options: shuffledOpts,
+        explanation: raw.rule
+      };
+      renderToneQuiz();
+      return;
+    }
+
+    const pool = Store.getVocab();
+    if (!pool.length) return;
+    const word = pool[Math.floor(Math.random() * pool.length)];
+    const distractors = DB.makePinyinToneDistractors(word.py);
+    const options = shuffle([word.py, ...distractors]);
+    const toneAnalysis = DB.analyzeSentenceTones(word.hz);
+    const charBreakdown = toneAnalysis.items
+      .map(
+        (it) =>
+          `『${it.ch}』(${it.py} • ${TONE_CONTOUR_LABELS[it.baseTone] || "T0 ·"})`
+      )
+      .join(" + ");
+
+    ui.toneQuizItem = {
+      mode: ui.toneQuizMode,
+      wordId: word.id,
+      hz: word.hz,
+      py: word.py,
+      hv: word.hv || "",
+      vi: word.vi,
+      correctOpt: word.py,
+      options,
+      explanation: `${word.hz} (${word.py}) [${word.hv || ""}] — "${word.vi}": ${charBreakdown}`
+    };
+
+    renderToneQuiz();
+    if (ui.toneQuizMode === "listen") {
+      Voice.speak(word.hz);
+    }
+  }
+
+  function renderToneQuiz() {
+    const q = ui.toneQuizItem;
+    if (!q) return;
+
+    ["word", "listen", "sandhi"].forEach((m) => {
+      el("tmode-" + m)?.classList.toggle("active", m === ui.toneQuizMode);
+    });
+
+    if (el("tq-score")) {
+      el("tq-score").textContent = `Đúng ${ui.toneQuizRight} / ${ui.toneQuizTotal}`;
+    }
+    if (el("tq-combo")) {
+      el("tq-combo").textContent = `🔥 Chuỗi: ${ui.toneQuizCombo}`;
+    }
+
+    const labelEl = el("tq-prompt-label");
+    const hzEl = el("tq-hanzi");
+    const hintEl = el("tq-sub-hint");
+
+    if (q.mode === "sandhi") {
+      if (labelEl) {
+        labelEl.textContent = "QUY TẮC BIẾN ĐIỆU (TONE SANDHI): KHI NÓI THỰC TẾ, TỪ SAU ĐỌC NHƯ THẾ NÀO?";
+      }
+      if (hzEl) hzEl.textContent = q.hz;
+      if (hintEl) {
+        hintEl.textContent = `Thanh gốc từng chữ: ${q.basePy} • Nghĩa: "${q.vi}"`;
+      }
+    } else if (q.mode === "listen") {
+      if (labelEl) {
+        labelEl.textContent = "🎧 NGHE PHÁT ÂM ĐÀI LOAN (zh-TW) VÀ CHỌN ĐÚNG PINYIN & THANH ĐIỆU";
+      }
+      if (hzEl) {
+        hzEl.textContent = ui.toneQuizAnswered ? q.hz : "🎧 ？？？";
+      }
+      if (hintEl) {
+        hintEl.textContent = ui.toneQuizAnswered
+          ? `Nghĩa: "${q.vi}" [${q.hv}]`
+          : `Bấm nút Nghe giọng Nữ / Nam bên dưới để nghe lại • Gợi ý nghĩa: "${q.vi}"`;
+      }
+    } else {
+      if (labelEl) {
+        labelEl.textContent = "CHỌN PINYIN & DẤU THANH ĐIỆU CHÍNH XÁC CHO TỪ HÁN TỰ PHỒN THỂ SAU";
+      }
+      if (hzEl) hzEl.textContent = q.hz;
+      if (hintEl) {
+        hintEl.textContent = `Nghĩa: "${q.vi}" • Âm Hán-Việt: [${q.hv || "—"}]`;
+      }
+    }
+
+    if (el("tq-feedback") && !ui.toneQuizAnswered) {
+      el("tq-feedback").classList.add("hidden");
+    }
+
+    const optWrap = el("tq-options");
+    if (optWrap) {
+      optWrap.innerHTML = q.options
+        .map((opt, idx) => {
+          const toneSeq = q.mode === "sandhi" ? "" : getToneSequenceLabel(opt);
+          return `
+          <button onclick="App.answerToneQuiz(${idx})" class="vocab-row" style="padding:14px 16px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;">
+            <span style="font-size:16px;font-weight:800;color:var(--primary);">${idx + 1}. ${opt}</span>
+            ${
+              toneSeq
+                ? `<span style="font-size:12px;color:var(--text-muted);font-weight:700;">Bản đồ thanh: ${toneSeq}</span>`
+                : ""
+            }
+          </button>`;
+        })
+        .join("");
+    }
+  }
+
+  function answerToneQuiz(idx) {
+    const q = ui.toneQuizItem;
+    if (!q) return;
+    const chosen = q.options[idx];
+    const isCorrect = chosen === q.correctOpt;
+    ui.toneQuizAnswered = true;
+    ui.toneQuizTotal++;
+    Store.state.stats.quizTotal++;
+
+    const fb = el("tq-feedback");
+    if (fb) fb.classList.remove("hidden");
+
+    if (isCorrect) {
+      ui.toneQuizRight++;
+      ui.toneQuizCombo++;
+      Store.state.stats.quizRight++;
+      if (q.wordId) Store.setWordMastery(q.wordId, "easy");
+      Voice.playEffect("win");
+      Voice.speak(q.hz);
+      if (fb) {
+        fb.style.background = "var(--jade-soft)";
+        fb.style.borderColor = "var(--jade-border)";
+        fb.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:800;color:var(--jade);">✅ Chính xác! (Chuỗi đúng: 🔥 x${ui.toneQuizCombo})</div>
+              <div style="font-size:13px;margin-top:3px;">${q.explanation}</div>
+            </div>
+            <button onclick="App.nextToneQuiz()" class="btn btn-sm btn-jade">Câu tiếp theo ➔</button>
+          </div>`;
+      }
+    } else {
+      ui.toneQuizCombo = 0;
+      if (q.wordId) Store.setWordMastery(q.wordId, "hard");
+      Voice.playEffect("wrong");
+      Voice.speak(q.hz);
+      if (fb) {
+        fb.style.background = "var(--primary-soft)";
+        fb.style.borderColor = "var(--primary)";
+        fb.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:800;color:var(--primary-text);">❌ Chưa chuẩn dấu thanh! Đáp án đúng là: <b>${q.correctOpt}</b></div>
+              <div style="font-size:13px;margin-top:3px;">${q.explanation}</div>
+            </div>
+            <button onclick="App.nextToneQuiz()" class="btn btn-sm btn-outline">Câu tiếp theo ➔</button>
+          </div>`;
+      }
+    }
+    renderToneQuiz();
+  }
+
+  function speakToneQuizItem(gender, slow) {
+    const q = ui.toneQuizItem;
+    if (!q) return;
+    Voice.speak(q.hz, gender, slow ? 0.7 : undefined);
   }
 
   function renderDetectiveQuestion() {
@@ -1985,6 +2559,9 @@ window.App = (function () {
     handleVocabSearch,
     rateCurrentVocab,
     toggleCurrentBookmark,
+    toggleMaskPinyin,
+    toggleMaskMeaning,
+    revealMaskedField,
     toggleAutoPlayVocab,
     selectWritingChar,
     toggleWritingGuide,
@@ -2006,6 +2583,9 @@ window.App = (function () {
     speakCurrentSentence,
     jumpToSpeakSentence,
     setSpeakSubMode,
+    toggleCustomSpeakComposer,
+    pickSampleCustomSentence,
+    applyCustomSpeakSentence,
     startShadowingPractice,
     stepSpeak,
     speakTargetAudio,
@@ -2016,8 +2596,13 @@ window.App = (function () {
     toggleCharOverride,
     evaluateCurrentSpeech,
     setTestSubMode,
+    setMatchDifficulty,
     initMatchGame,
     pickMatchCard,
+    setToneQuizMode,
+    nextToneQuiz,
+    answerToneQuiz,
+    speakToneQuizItem,
     checkDetective,
     nextDetective,
     nextQuickQuiz,

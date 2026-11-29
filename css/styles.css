@@ -938,3 +938,125 @@ button:disabled {
   font-weight: 700;
   color: var(--text-secondary);
 }
+
+/* ==========================================================================
+   8. Flashcard Self-Masking (Che Pinyin / Che Nghĩa) & Active Recall
+   ========================================================================== */
+.masked-reveal-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+  transition: all 0.16s ease;
+}
+
+.masked-reveal-box:hover {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+/* ==========================================================================
+   9. Step 3: Custom Free-Input Sentence Composer
+   ========================================================================== */
+.custom-speak-composer {
+  background: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+
+/* ==========================================================================
+   10. Step 4: Pure Hanzi ⟷ Pinyin Match Game, Timer, Combo & Tone Quiz
+   ========================================================================== */
+.match-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+.match-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.match-stat-pill.combo-hot {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber);
+  transform: scale(1.03);
+}
+
+.match-card-btn {
+  min-height: 78px;
+  padding: 16px 12px;
+  border-radius: var(--radius-lg);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-shadow: var(--shadow-xs);
+  transition: all 0.16s ease;
+}
+
+.match-card-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.match-card-btn.is-picked {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.match-card-btn.is-matched {
+  border-color: var(--jade-border);
+  background: var(--jade-soft);
+  color: var(--jade);
+  opacity: 0.58;
+}
+
+.match-card-btn.is-wrong {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  animation: match-shake 0.32s ease;
+}
+
+@keyframes match-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
