@@ -1,181 +1,230 @@
 /**
  * ============================================================================
- * MODULE 5: APPLICATION UI CONTROLLER
- * 4-Step Scientific Learning Loop + Learning Accelerators:
- * - Sino-Vietnamese & Radical Etymology Decomposition
- * - SRS Spaced Repetition ('hard' | 'good' | 'easy'), Search & Hands-free Auto-Play
- * - Interactive 米字格 (MiZiGe) Traditional Hanzi Writing Pad & Stroke Grader
- * - Step-by-step Tile Hint & Listening Dictation Mode (聽寫)
- * - Visual Tone Contour Map, Tone Sandhi Alerts & Shadowing Mode (跟讀)
+ * MAIN APPLICATION CONTROLLER — 繁體華語通
+ * Taiwanese Traditional Chinese & TOCFL Learning Platform
+ * Views: home | books | memory | practice | tocfl | calculator | dictionary
+ *        | grammar | radicals | classifiers
  * ============================================================================
  */
 window.App = (function () {
   "use strict";
 
-  const DB = window.CurriculumDB;
+  const DB = window.PlatformDB;
   const Store = window.AppStore;
   const Voice = window.VoiceService;
-  const Speech = window.SpeechService;
+  const Practice = window.PracticeStudio;
 
-  const TONE_CONTOUR_LABELS = {
-    1: "T1 ˉ (Cao ngang)",
-    2: "T2 ˊ (Lên cao)",
-    3: "T3 ˇ (Xuống-lên)",
-    4: "T4 ˋ (Hạ mạnh)",
-    0: "T0 · (Thanh nhẹ)"
+  const st = {
+    view: "home",
+
+    // Books catalog state
+    booksSeries: "all",
+    booksBand: "all",
+    booksSelectedId: Store.state.activeBookId || "dd1",
+
+    // Memory station state
+    memoryScope: "all", // "all" | "lesson"
+
+    // TOCFL Mock Exam configuration & live exam state
+    examCfg: {
+      mode: "cat", // "cat" | "band"
+      band: "A", // "A" | "B" | "C" | "ALL"
+      skill: "both", // "both" | "listening" | "reading"
+      script: "tc" // "tc" | "sc"
+    },
+    exam: null,
+    examPlayingAudio: false,
+
+    // SC-TOP Score Calculator state
+    calcListen: 420,
+    calcRead: 450,
+
+    // Dictionary & Notebooks state
+    dictTab: "search", // "search" | "notebooks" | "tocfl" | "topics"
+    dictQuery: "",
+    dictTocfl: "A1",
+    dictTopicId: (DB.LIFE_TOPICS[0] && DB.LIFE_TOPICS[0].id) || "food",
+    dictLimit: 48,
+    notebookModalWordId: null,
+
+    // Grammar Library state
+    gramTab: "top", // "top" | "tocfl" | "book" | "saved"
+    gramQuery: "",
+    gramTocfl: "all",
+    gramBook: "all",
+
+    // Radicals Top 50 state
+    radTab: "learn", // "learn" | "write" | "quiz"
+    radSelectedId: (DB.RADICALS_50[0] && DB.RADICALS_50[0].id) || "rad_1",
+    radQuery: "",
+    radWriteGuide: true,
+    radWriteStrokes: 0,
+    radWriteDrawing: false,
+    radWriteLastPt: null,
+    radQuiz: null,
+
+    // Classifiers Top 30 state
+    clfFilter: "all", // "all" | "noun" | "verb"
+    clfQuery: "",
+    clfQuizActive: false,
+    clfQuiz: null
   };
 
-  const ui = {
-    currentStep: "vocab", // "vocab" | "sentence" | "speak" | "test"
-    vocabSubMode: "flashcard", // "flashcard" | "writing" | "grammar"
-    vocabIdx: 0,
-    autoPlayTimer: null,
-    exampleFilter: "all", // "all" | 0 | 1 | 2
-    exampleQueryOverride: "",
-    customSpeakItem: null,
-
-    // Flashcard self-masking (Active recall)
-    maskPinyin: false,
-    maskMeaning: false,
-    revealPinyinOnce: false,
-    revealMeaningOnce: false,
-
-    // Hanzi Writing Pad state
-    writeCharIdx: 0,
-    writeShowGuide: true,
-    writeIsDrawing: false,
-    writeStrokeCount: 0,
-    writeLastPt: null,
-
-    // Step 2 Sentence state
-    sentSubMode: "v2z", // "v2z" | "z2v" | "dictation"
-    sentIdx: 0,
-    v2zPicked: [],
-    v2zShuffled: [],
-    z2vOptions: [],
-    dictRevealed: false,
-
-    // Step 3 Speak state
-    speakSubMode: "sentence", // "sentence" | "word" | "roleplay" | "custom"
-    speakIdx: 0,
-    charOverrides: {},
-    dictationTimer: null,
-    waveIdleTimer: null,
-    isShadowing: false,
-    customSpeakOpen: false,
-    customSentencesHistory: [
-      {
-        zh: "我想去臺北夜市吃臺灣菜，喝珍珠奶茶！",
-        py: "Wǒ xiǎng qù Táiběi yèshì chī Táiwāncài, hē zhēnzhū nǎichá!",
-        vi: "Tôi muốn đi chợ đêm Đài Bắc ăn món Đài Loan và uống trà sữa trân châu!"
-      },
-      {
-        zh: "請問臺北火車站在哪裡？怎麼走？",
-        py: "Qǐngwèn Táiběi huǒchēzhàn zài nǎlǐ? Zěnme zǒu?",
-        vi: "Xin hỏi ga tàu hỏa Đài Bắc ở đâu? Đi như thế nào?"
-      }
-    ],
-
-    // Step 4 Test state
-    testSubMode: "match", // "match" | "tone" | "detective" | "quiz" | "progress"
-    matchPairCount: 6, // 6 | 8 | 10
-    matchCards: [],
-    matchFirstIdx: null,
-    matchWrongPair: [],
-    matchMatched: new Set(),
-    matchCombo: 0,
-    matchMaxCombo: 0,
-    matchMoves: 0,
-    matchSeconds: 0,
-    matchTimerInterval: null,
-    matchBestTimes: {}, // { 6: sec, 8: sec, 10: sec }
-
-    // Step 4B Tone & Pinyin Test state
-    toneQuizMode: "word", // "word" | "listen" | "sandhi"
-    toneQuizItem: null,
-    toneQuizAnswered: false,
-    toneQuizRight: 0,
-    toneQuizTotal: 0,
-    toneQuizCombo: 0,
-    sandhiQuizIdx: 0,
-
-    detectiveIdx: 0,
-    quizItem: null,
-    quizOptions: [],
-
-    focusInterval: null
-  };
-
+  // ==========================================================================
+  // HELPERS
+  // ==========================================================================
   function el(id) {
     return document.getElementById(id);
+  }
+
+  function esc(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function escJs(str) {
+    return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  }
+
+  function fmt(zh, scriptOverride) {
+    return DB.formatScript(zh || "", scriptOverride || Store.state.scriptMode);
   }
 
   function shuffle(arr) {
     const a = arr.slice();
     for (let i = a.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      const tmp = a[i];
-      a[i] = a[j];
-      a[j] = tmp;
+      [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
   }
 
-  function formatMMSS(totalSeconds) {
-    const sec = Math.max(0, Math.floor(totalSeconds || 0));
-    const m = String(Math.floor(sec / 60)).padStart(2, "0");
-    const s = String(sec % 60).padStart(2, "0");
-    return `${m}:${s}`;
+  function formatMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+
+  function stripToneSearch(str) {
+    return String(str || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
+  function stopExamTimer() {
+    if (st.exam && st.exam.timerId) {
+      clearInterval(st.exam.timerId);
+      st.exam.timerId = null;
+    }
+    st.examPlayingAudio = false;
   }
 
   // ==========================================================================
-  // Navigation & Top Bar Synchronization
+  // SHELL SYNC: TOPBAR, DROPDOWNS, SIDEBAR HIGHLIGHTS, THEME
   // ==========================================================================
-  function setStep(step) {
-    Voice.playEffect("pop");
-    stopAutoPlayVocab();
-    if (step !== "test" || ui.testSubMode !== "match") {
-      stopMatchTimer();
+  function syncBookLessonDropdowns() {
+    const bSel = el("global-book-select");
+    const lSel = el("global-lesson-select");
+    const activeBook = Store.getActiveBook();
+    const activeLesson = Store.getActiveLesson();
+
+    if (bSel) {
+      bSel.innerHTML = DB.TEXTBOOKS.map(
+        (b) =>
+          `<option value="${esc(b.id)}" ${b.id === activeBook.id ? "selected" : ""}>${esc(b.title)} (${esc(b.tocflBand)})</option>`
+      ).join("");
     }
-    if (Speech.getIsRecording()) {
-      Speech.stopRecording(false);
+    if (lSel) {
+      lSel.innerHTML = activeBook.lessons
+        .map(
+          (l) =>
+            `<option value="${l.num}" ${l.num === activeLesson.num ? "selected" : ""}>Bài ${l.num}: ${esc(fmt(l.titleZh))} — ${esc(l.titleVi)}</option>`
+        )
+        .join("");
     }
-    ui.currentStep = step;
-    ["vocab", "sentence", "speak", "test"].forEach((s) => {
-      el("nav-step-" + s)?.classList.toggle("active", s === step);
-      el("panel-step-" + s)?.classList.toggle("hidden", s !== step);
-    });
-    renderCurrentStep();
   }
 
   function syncTopBar() {
-    if (el("top-scope-summary")) {
-      el("top-scope-summary").textContent = Store.getScopeSummaryText();
-    }
+    syncBookLessonDropdowns();
 
-    if (el("top-voice-summary")) {
-      const g = Store.state.voiceGender;
-      const gLabel =
-        g === "female" ? "👩 Nữ (雅婷)" : g === "male" ? "👨 Nam (雲哲)" : "👫 Song thanh";
-      el("top-voice-summary").textContent = `${gLabel} • ${Store.state.voiceRate}x`;
-    }
-
-    const doneCount = Store.state.comebackTasks.filter((t) => t.done).length;
-    const comebackBtn = el("top-comeback-btn");
-    if (comebackBtn) {
-      if (Store.state.comebackBroken) {
-        comebackBtn.className = "pill-btn pill-jade";
-        comebackBtn.textContent = `✅ Đã phá băng (${doneCount}/3)`;
+    const scriptBtn = el("top-script-btn");
+    if (scriptBtn) {
+      if (Store.state.scriptMode === "tc") {
+        scriptBtn.textContent = "繁體 Phồn thể";
+        scriptBtn.className = "pill-btn pill-primary";
       } else {
-        comebackBtn.className = "pill-btn pill-alert";
-        comebackBtn.textContent = `🔥 Nghỉ 5 ngày (${doneCount}/3)`;
+        scriptBtn.textContent = "简体 Giản thể";
+        scriptBtn.className = "pill-btn pill-jade";
       }
     }
 
-    el("comeback-strip")?.classList.toggle(
-      "hidden",
-      Store.state.comebackDismissed || Store.state.comebackBroken
-    );
+    const voiceBtn = el("top-voice-btn");
+    if (voiceBtn) {
+      const g = Store.state.voiceGender;
+      voiceBtn.textContent =
+        g === "male" ? "👨 Nam (雲哲)" : g === "duet" ? "👥 Song thanh" : "👩 Nữ (雅婷)";
+    }
+
+    const streakBtn = el("top-streak-btn");
+    if (streakBtn) {
+      streakBtn.textContent = `🔥 ${Store.state.streakDays} ngày • ${Store.state.xp} XP`;
+    }
+
+    const dueBadge = el("nav-due-badge");
+    if (dueBadge) {
+      const mem = Store.getMemorySummary();
+      dueBadge.textContent = String(mem.due);
+    }
+  }
+
+  function syncNavHighlight() {
+    document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".mobile-tab").forEach((b) => b.classList.remove("active"));
+
+    if (st.view === "practice") {
+      const pTab = Practice.getTab();
+      const target = el(`nav-p-${pTab}`);
+      if (target) target.classList.add("active");
+      const mTab = el("mnav-practice");
+      if (mTab) mTab.classList.add("active");
+    } else {
+      const target = el(`nav-${st.view}`);
+      if (target) target.classList.add("active");
+      const mMap = {
+        home: "mnav-home",
+        books: "mnav-books",
+        memory: "mnav-home",
+        tocfl: "mnav-tocfl",
+        calculator: "mnav-tocfl",
+        dictionary: "mnav-dictionary",
+        grammar: "mnav-dictionary",
+        radicals: "mnav-dictionary",
+        classifiers: "mnav-dictionary"
+      };
+      const mTab = el(mMap[st.view] || "mnav-home");
+      if (mTab) mTab.classList.add("active");
+    }
+  }
+
+  function applyTheme() {
+    document.documentElement.classList.toggle("dark", !!Store.state.darkMode);
+  }
+
+  function toggleTheme() {
+    Store.state.darkMode = !Store.state.darkMode;
+    Store.save();
+    applyTheme();
+  }
+
+  function toggleScriptMode() {
+    Voice.playEffect("pop");
+    Store.state.scriptMode = Store.state.scriptMode === "tc" ? "sc" : "tc";
+    Store.save();
+    syncTopBar();
+    renderCurrentView();
   }
 
   function cycleVoiceGender() {
@@ -185,2443 +234,2569 @@ window.App = (function () {
     Store.state.voiceGender = next;
     Store.save();
     syncTopBar();
-    Voice.speak("你好，歡迎學繁體中文！", next);
   }
 
-  function setVoiceOption(gender, rate) {
-    Voice.playEffect("pop");
-    if (gender) Store.state.voiceGender = gender;
-    if (rate) Store.state.voiceRate = rate;
-    Store.save();
+  function toggleMobileSidebar(force) {
+    const sb = el("app-sidebar");
+    const bd = el("mobile-sidebar-backdrop");
+    if (!sb) return;
+    const willOpen = typeof force === "boolean" ? force : !sb.classList.contains("mobile-open");
+    sb.classList.toggle("mobile-open", willOpen);
+    if (bd) bd.classList.toggle("hidden", !willOpen);
+  }
+
+  // ==========================================================================
+  // NAVIGATION & BOOK/LESSON SWITCHING
+  // ==========================================================================
+  function go(view) {
+    if (st.view === "practice" && view !== "practice") Practice.stopTimers();
+    if (st.view === "tocfl" && view !== "tocfl") {
+      Voice.stopAll();
+      st.examPlayingAudio = false;
+    }
+    st.view = view;
+    if (view === "books") st.booksSelectedId = Store.state.activeBookId;
+    toggleMobileSidebar(false);
+    syncNavHighlight();
     syncTopBar();
-    renderScopeModal();
+    renderCurrentView();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function toggleTheme() {
-    document.documentElement.classList.toggle("dark");
-    if (ui.currentStep === "vocab" && ui.vocabSubMode === "writing") {
-      drawWritingCanvasBase();
+  function goPractice(tab) {
+    Voice.stopAll();
+    st.view = "practice";
+    toggleMobileSidebar(false);
+    Practice.setTab(tab || "flashcard");
+    syncNavHighlight();
+    syncTopBar();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleBookSelect(bookId) {
+    Store.setBookLesson(bookId, 1);
+    st.booksSelectedId = bookId;
+    Practice.onContextChanged();
+    syncTopBar();
+    renderCurrentView();
+  }
+
+  function handleLessonSelect(lessonNum) {
+    Store.setBookLesson(Store.state.activeBookId, Number(lessonNum));
+    Practice.onContextChanged();
+    syncTopBar();
+    renderCurrentView();
+  }
+
+  function openBookLesson(bookId, lessonNum, practiceTab) {
+    Store.setBookLesson(bookId, Number(lessonNum));
+    st.booksSelectedId = bookId;
+    Practice.onContextChanged();
+    syncTopBar();
+    goPractice(practiceTab || "vocab");
+  }
+
+  function launchCustomDeckPractice(words, title, tab) {
+    if (!words || !words.length) return;
+    Practice.setCustomDeck(words, title);
+    goPractice(tab || "flashcard");
+  }
+
+  function renderCurrentView() {
+    if (st.view === "practice") {
+      Practice.render();
+      return;
+    }
+    const main = el("app-main");
+    if (!main) return;
+    if (st.view === "home") renderHome(main);
+    else if (st.view === "books") renderBooks(main);
+    else if (st.view === "memory") renderMemory(main);
+    else if (st.view === "tocfl") renderTocfl(main);
+    else if (st.view === "calculator") renderCalculator(main);
+    else if (st.view === "dictionary") renderDictionary(main);
+    else if (st.view === "grammar") renderGrammar(main);
+    else if (st.view === "radicals") renderRadicals(main);
+    else if (st.view === "classifiers") renderClassifiers(main);
+    else renderHome(main);
+  }
+
+  // ==========================================================================
+  // VIEW 1: HOME DASHBOARD (zh.taiwandiary.vn inspired)
+  // ==========================================================================
+  function buildWeeklyChartHTML(activity) {
+    const maxVal = Math.max(5, ...activity.map((d) => d.count));
+    return `
+      <div class="bar-chart-7d">
+        ${activity
+          .map((d) => {
+            const pct = Math.max(8, Math.round((d.count / maxVal) * 100));
+            return `
+              <div class="bar-col" title="${esc(d.key)}: ${d.count} lượt ôn">
+                <span style="font-size:11px;font-weight:700;color:var(--text-muted);">${d.count}</span>
+                <div class="bar-stick" style="height:${pct}%;opacity:${d.count > 0 ? "1" : "0.22"};"></div>
+                <span style="font-size:11px;font-weight:700;color:var(--text-secondary);">${esc(d.label)}</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderHome(main) {
+    const book = Store.getActiveBook();
+    const lesson = Store.getActiveLesson();
+    const lessonProg = Store.getLessonProgress(book.id, lesson.num);
+    const mem = Store.getMemorySummary();
+    const lv = Store.getLevelInfo();
+    const checkedIn = Store.hasCheckedInToday();
+    const weekly = Store.getWeeklyActivity();
+    const totalLessons = DB.TEXTBOOKS.reduce((s, b) => s + b.lessons.length, 0);
+
+    const modes = [
+      { icon: "🗂️", title: "Flashcard FSRS", desc: "Lặp lại ngắt quãng & Tự che Pinyin/Nghĩa", fn: "App.goPractice('flashcard')" },
+      { icon: "💬", title: "Hội thoại Karaoke", desc: "Giọng Nữ/Nam zh-TW + Đọc hiểu nhanh", fn: "App.goPractice('dialogue')" },
+      { icon: "✍️", title: "Luyện viết 米字格", desc: "Gõ trí nhớ & Tập viết ô Mễ Tự Cách", fn: "App.goPractice('writing')" },
+      { icon: "🎧", title: "Chép chính tả", desc: "Nghe hội thoại ghép thẻ hoặc gõ câu", fn: "App.goPractice('dictation')" },
+      { icon: "🎙️", title: "Luyện nói AI", desc: "Shadowing + Tự nhập câu & Biến điệu", fn: "App.goPractice('speak')" },
+      { icon: "🀄", title: "Ghép thẻ thuần Hán", desc: "Hán tự ⟷ Pinyin (6/8/10 cặp + Combo)", fn: "App.goPractice('quiz')" },
+      { icon: "🏆", title: "Thi thử TOCFL IRT", desc: "Mô phỏng CAT 25' & Đề Band A/B/C", fn: "App.go('tocfl')" },
+      { icon: "📖", title: "Từ điển & Sổ tay", desc: "Tra 600+ từ, lưu sổ tay ôn riêng", fn: "App.go('dictionary')" },
+      { icon: "📐", title: "Kho ngữ pháp", desc: "101 cấu trúc theo sách & TOCFL", fn: "App.go('grammar')" },
+      { icon: "部", title: "50 Bộ thủ & 30 Lượng từ", desc: "Chiết tự, luyện viết bộ thủ & Quiz", fn: "App.go('radicals')", isHanzi: true }
+    ];
+
+    main.innerHTML = `
+      <div class="home-grid">
+        <!-- LEFT MAIN COLUMN -->
+        <div>
+          <section class="hero-banner">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+              <span style="font-size:12px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;background:rgba(255,255,255,0.18);padding:4px 10px;border-radius:99px;">
+                🇹🇼 Đang học: ${esc(book.title)} • ${esc(book.tocflBand)}
+              </span>
+              <span style="font-size:12.5px;font-weight:700;opacity:0.92;">
+                6 giáo trình • ${totalLessons} bài học • ${DB.ALL_WORDS.length} từ vựng chuẩn Phồn thể
+              </span>
+            </div>
+
+            <div>
+              <h1 style="font-size:24px;font-weight:900;line-height:1.25;">
+                Bài ${lesson.num}: <span class="hanzi">${esc(fmt(lesson.titleZh))}</span> — ${esc(lesson.titleVi)}
+              </h1>
+              <p style="font-size:14px;opacity:0.92;margin-top:4px;">
+                Chủ đề: ${esc(lesson.topic)} • ${lesson.vocab.length} từ vựng • ${lesson.dialogue.length} câu hội thoại • Tiến độ bài: <strong>${lessonProg.pct}%</strong>
+              </p>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:9px;margin-top:4px;">
+              <button onclick="App.goPractice('flashcard')" class="btn btn-white">🗂️ Tiếp tục học Bài ${lesson.num}</button>
+              <button onclick="App.goPractice('dialogue')" class="btn btn-ghost-white">💬 Hội thoại Karaoke</button>
+              <button onclick="App.go('tocfl')" class="btn btn-ghost-white">🏆 Thi thử TOCFL ngay</button>
+              <button onclick="App.go('memory')" class="btn btn-ghost-white">🧠 Trạm ôn ký ức (${mem.due})</button>
+            </div>
+          </section>
+
+          <div class="section-heading">
+            <h3>📚 Kệ Giáo Trình Tiếng Trung Phồn Thể Chuẩn Đài Loan</h3>
+            <button onclick="App.go('books')" class="btn btn-sm btn-outline">Xem đủ ${totalLessons} bài học ➔</button>
+          </div>
+
+          <div class="books-grid">
+            ${DB.TEXTBOOKS.map((b) => {
+              const prog = Store.getBookProgress(b.id);
+              const isAct = b.id === book.id;
+              return `
+                <div onclick="App.openBookCatalog('${escJs(b.id)}')" class="book-card ${isAct ? "active-book" : ""}">
+                  <div style="display:flex;align-items:flex-start;gap:12px;">
+                    <div class="book-spine" style="background:${esc(b.color)};">${esc(b.seriesZh.slice(0, 1))}</div>
+                    <div style="min-width:0;flex:1;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px;">
+                        <span class="tag tag-ocean">${esc(b.tocflBand)}</span>
+                        ${b.badge ? `<span class="tag tag-amber">${esc(b.badge)}</span>` : ""}
+                      </div>
+                      <div style="font-size:15.5px;font-weight:800;line-height:1.25;">${esc(b.title)}</div>
+                      <div class="hanzi" style="font-size:13px;color:var(--text-secondary);font-weight:600;">${esc(fmt(b.titleZh))}</div>
+                    </div>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">${esc(b.subtitle)}</div>
+                  <div>
+                    <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
+                      <span>${b.lessons.length} bài • ${prog.total} từ</span>
+                      <span style="color:var(--jade);">${prog.pct}% thuộc</span>
+                    </div>
+                    <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;background:${esc(b.color)};"></div></div>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+
+          <div class="section-heading">
+            <h3>⚡ 10 Chế Độ Luyện Tập &amp; Thi Cử Toàn Diện</h3>
+          </div>
+
+          <div class="modes-grid">
+            ${modes
+              .map(
+                (m) => `
+                <button onclick="${m.fn}" class="mode-tile">
+                  <span style="font-size:22px;font-weight:900;line-height:1.1;" class="${m.isHanzi ? "hanzi" : ""}">${m.icon}</span>
+                  <span style="font-size:13.5px;font-weight:800;color:var(--text);">${esc(m.title)}</span>
+                  <span style="font-size:12px;color:var(--text-muted);line-height:1.4;">${esc(m.desc)}</span>
+                </button>
+              `
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <!-- RIGHT PERSONAL PROFILE SIDEBAR -->
+        <aside style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card" style="padding:18px 20px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <div>
+                <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Hồ sơ học tập</div>
+                <div style="font-size:18px;font-weight:900;">Lv.${lv.lv} • ${esc(lv.title)}</div>
+              </div>
+              <span class="tag tag-amber" style="font-size:13px;">🔥 ${Store.state.streakDays} ngày</span>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:5px;">
+              <span>${lv.xp} XP</span>
+              <span>Cấp tiếp: ${lv.nextLvXp} XP</span>
+            </div>
+            <div class="progress-track" style="margin-bottom:14px;">
+              <div class="progress-fill" style="width:${lv.pct}%;background:var(--primary);"></div>
+            </div>
+
+            <button onclick="App.doCheckIn()" ${checkedIn ? "disabled" : ""} class="btn ${checkedIn ? "btn-subtle" : "btn-primary"}" style="width:100%;margin-bottom:12px;">
+              ${checkedIn ? "✅ Đã điểm danh hôm nay" : "✨ Điểm danh hàng ngày (+5 XP)"}
+            </button>
+
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
+                <div style="font-size:20px;font-weight:900;color:var(--jade);">${mem.easy + mem.good}</div>
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Từ đã nhớ</div>
+              </div>
+              <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
+                <div style="font-size:20px;font-weight:900;color:var(--primary);">${mem.due}</div>
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Cần ôn FSRS</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="padding:18px 20px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+              <strong style="font-size:14px;">📈 Nhịp học 7 ngày qua</strong>
+              <span style="font-size:11.5px;color:var(--text-muted);font-weight:700;">Kỷ lục: ${Store.state.bestStreak}d</span>
+            </div>
+            ${buildWeeklyChartHTML(weekly)}
+          </div>
+
+          <div class="card" style="padding:18px 20px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <strong style="font-size:14px;">🏆 Thi thử TOCFL gần đây</strong>
+              <button onclick="App.go('tocfl')" style="font-size:12px;font-weight:800;color:var(--primary);">Thi mới ➔</button>
+            </div>
+            ${
+              Store.state.examHistory.length
+                ? Store.state.examHistory
+                    .slice(0, 3)
+                    .map(
+                      (ex) => `
+                      <div class="card-compact" style="background:var(--bg-subtle);padding:10px 12px;margin-bottom:8px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                          <span style="font-size:12.5px;font-weight:800;">${esc(ex.mode === "cat" ? "CAT IRT 25'" : "Band " + ex.band)}</span>
+                          <span class="tag tag-jade">${ex.totalScore} điểm</span>
+                        </div>
+                        <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">${esc(ex.level)} • ${ex.correct}/${ex.total} câu (${esc(ex.date)})</div>
+                      </div>
+                    `
+                    )
+                    .join("")
+                : `<div style="font-size:12.5px;color:var(--text-muted);line-height:1.5;">Chưa có bài thi thử nào. Thử ngay <strong>CAT IRT 25 phút</strong> để biết trình độ TOCFL thực tế của bạn!</div>`
+            }
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  function doCheckIn() {
+    if (Store.checkInToday()) {
+      Voice.playEffect("win");
+      syncTopBar();
+      renderCurrentView();
     }
   }
 
-  function dismissComebackStrip() {
-    Store.state.comebackDismissed = true;
-    syncTopBar();
+  function openBookCatalog(bookId) {
+    st.booksSelectedId = bookId;
+    go("books");
   }
 
-  function refreshAll() {
-    ui.vocabIdx = 0;
-    ui.sentIdx = 0;
-    ui.speakIdx = 0;
-    ui.detectiveIdx = 0;
-    syncTopBar();
-    renderCurrentStep();
+  // ==========================================================================
+  // VIEW 2: TEXTBOOKS & FULL LESSON PICKER (6 BOOKS, 86 LESSONS)
+  // ==========================================================================
+  function renderBooks(main) {
+    const filteredBooks = DB.TEXTBOOKS.filter((b) => {
+      if (st.booksSeries !== "all" && b.series !== st.booksSeries) return false;
+      if (st.booksBand !== "all" && !b.tocflBand.includes(st.booksBand)) return false;
+      return true;
+    });
+
+    let selectedBook = filteredBooks.find((b) => b.id === st.booksSelectedId) || filteredBooks[0] || DB.TEXTBOOKS[0];
+    st.booksSelectedId = selectedBook.id;
+    const activeBookId = Store.state.activeBookId;
+    const activeLessonNum = Store.state.activeLessonNum;
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>📚 Giáo Trình Tiếng Trung Phồn Thể Chuẩn Đài Loan</h1>
+          <p>Đầy đủ 6 giáo trình kinh điển (Đương Đại 1–3, Thời Đại 1–2, Thị Thính Hoa Ngữ 1) với ${DB.TEXTBOOKS.reduce((s, b) => s + b.lessons.length, 0)} bài học rõ ràng — mỗi bài có đủ Từ vựng, Flashcard FSRS, Hội thoại Karaoke, Viết &amp; Ngữ pháp.</p>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px;">
+        <div class="segmented">
+          ${[
+            ["all", "Tất cả bộ sách (6)"],
+            ["Đương Đại", "當代 Đương Đại (1–3)"],
+            ["Thời Đại", "時代 Thời Đại (1–2)"],
+            ["Thị Thính Hoa Ngữ", "視聽 Thị Thính (1)"]
+          ]
+            .map(
+              ([val, lbl]) =>
+                `<button onclick="App.setBooksFilter('series','${escJs(val)}')" class="seg-btn ${st.booksSeries === val ? "active" : ""}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="segmented">
+          ${[
+            ["all", "Mọi cấp"],
+            ["A1", "Band A1"],
+            ["A2", "Band A2"],
+            ["B1", "Band B1"]
+          ]
+            .map(
+              ([val, lbl]) =>
+                `<button onclick="App.setBooksFilter('band','${escJs(val)}')" class="seg-btn ${st.booksBand === val ? "active" : ""}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+
+      <div class="books-grid" style="margin-bottom:22px;">
+        ${filteredBooks
+          .map((b) => {
+            const prog = Store.getBookProgress(b.id);
+            const isSel = b.id === selectedBook.id;
+            return `
+              <div onclick="App.selectCatalogBook('${escJs(b.id)}')" class="book-card ${isSel ? "active-book" : ""}">
+                <div style="display:flex;align-items:flex-start;gap:12px;">
+                  <div class="book-spine" style="background:${esc(b.color)};">${esc(b.seriesZh.slice(0, 1))}</div>
+                  <div style="flex:1;min-width:0;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                      <span class="tag tag-ocean">${esc(b.tocflBand)}</span>
+                      ${isSel ? `<span class="tag tag-primary">Đang mở</span>` : ""}
+                    </div>
+                    <div style="font-size:15.5px;font-weight:800;">${esc(b.title)}</div>
+                    <div class="hanzi" style="font-size:13px;color:var(--text-secondary);">${esc(fmt(b.titleZh))}</div>
+                  </div>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);">${esc(b.publisher)} • ${b.lessons.length} bài học</div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
+                    <span>${prog.studied}/${prog.total} từ đã ôn</span>
+                    <span style="color:var(--jade);">${prog.pct}%</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;background:${esc(b.color)};"></div></div>
+                </div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:16px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tag tag-ocean">${esc(selectedBook.tocflBand)}</span>
+              <span class="tag">${esc(selectedBook.publisher)}</span>
+            </div>
+            <h2 style="font-size:20px;font-weight:900;margin-top:6px;">
+              ${esc(selectedBook.title)} — <span class="hanzi">${esc(fmt(selectedBook.titleZh))}</span>
+            </h2>
+            <p style="font-size:13.5px;color:var(--text-secondary);margin-top:4px;max-width:760px;">${esc(selectedBook.description)}</p>
+          </div>
+          <button onclick="App.openBookLesson('${escJs(selectedBook.id)}', 1, 'flashcard')" class="btn btn-primary">
+            🚀 Học từ Bài 1
+          </button>
+        </div>
+
+        <div class="lessons-grid">
+          ${selectedBook.lessons
+            .map((l) => {
+              const prog = Store.getLessonProgress(selectedBook.id, l.num);
+              const isCurrent = selectedBook.id === activeBookId && l.num === activeLessonNum;
+              return `
+                <div class="lesson-card ${isCurrent ? "is-active" : ""}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                    <span class="tag ${isCurrent ? "tag-primary" : ""}">Bài ${l.num}</span>
+                    <span style="font-size:12px;font-weight:700;color:var(--text-muted);">${l.vocab.length} từ • ${l.dialogue.length} thoại • ${l.grammar.length} NP</span>
+                  </div>
+                  <div>
+                    <div class="hanzi" style="font-size:18px;font-weight:900;line-height:1.25;">${esc(fmt(l.titleZh))}</div>
+                    <div style="font-size:13.5px;font-weight:700;color:var(--text-secondary);">${esc(l.titleVi)}</div>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Chủ đề: ${esc(l.topic)}</div>
+                  </div>
+                  <div>
+                    <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;margin-bottom:4px;">
+                      <span style="color:var(--text-muted);">Tiến độ FSRS</span>
+                      <span style="color:var(--jade);">${prog.pct}%</span>
+                    </div>
+                    <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;"></div></div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                    <button onclick="App.openBookLesson('${escJs(selectedBook.id)}', ${l.num}, 'vocab')" class="btn btn-sm btn-outline" style="flex:1;">📝 Chi tiết</button>
+                    <button onclick="App.openBookLesson('${escJs(selectedBook.id)}', ${l.num}, 'flashcard')" class="btn btn-sm btn-primary" style="flex:1;">🗂️ Flashcard</button>
+                    <button onclick="App.openBookLesson('${escJs(selectedBook.id)}', ${l.num}, 'dialogue')" class="btn btn-sm btn-subtle">💬</button>
+                    <button onclick="App.openBookLesson('${escJs(selectedBook.id)}', ${l.num}, 'quiz')" class="btn btn-sm btn-subtle" title="Ghép thẻ Hán tự ⟷ Pinyin">🀄</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `;
   }
 
-  function renderCurrentStep() {
-    if (ui.currentStep === "vocab") renderVocabStep();
-    else if (ui.currentStep === "sentence") renderSentenceStep();
-    else if (ui.currentStep === "speak") renderSpeakStep();
-    else if (ui.currentStep === "test") renderTestStep();
+  function setBooksFilter(kind, val) {
+    if (kind === "series") st.booksSeries = val;
+    else st.booksBand = val;
+    renderCurrentView();
   }
 
-  function highlightQueryInHanzi(sentenceZh, query) {
-    if (!query || !sentenceZh) return sentenceZh || "";
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return sentenceZh.replace(
-      new RegExp(escaped, "g"),
-      `<span style="color:var(--primary);text-decoration:underline;text-underline-offset:4px;">${query}</span>`
+  function selectCatalogBook(bookId) {
+    st.booksSelectedId = bookId;
+    renderCurrentView();
+  }
+
+  // ==========================================================================
+  // VIEW 3: MEMORY REVIEW STATION (TRẠM ÔN KÝ ỨC FSRS)
+  // ==========================================================================
+  function renderMemory(main) {
+    const scopeWords = st.memoryScope === "lesson" ? Store.getActiveLessonWords() : DB.ALL_WORDS;
+    const mem = Store.getMemorySummary(scopeWords);
+    const dueWords = Store.getDueWords(st.memoryScope);
+    const hardWords = Store.getHardWords().slice(0, 18);
+    const weekly = Store.getWeeklyActivity();
+    const book = Store.getActiveBook();
+    const lesson = Store.getActiveLesson();
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>🧠 Trạm Ôn Ký Ức Thông Minh (FSRS)</h1>
+          <p>Thuật toán lặp lại ngắt quãng FSRS tự động nhắc lại đúng thời điểm não sắp quên để nhớ bền vững 600+ từ Phồn thể.</p>
+        </div>
+        <div class="segmented">
+          <button onclick="App.setMemoryScope('all')" class="seg-btn ${st.memoryScope === "all" ? "active" : ""}">Toàn bộ 6 sách (${DB.ALL_WORDS.length})</button>
+          <button onclick="App.setMemoryScope('lesson')" class="seg-btn ${st.memoryScope === "lesson" ? "active" : ""}">${esc(book.title)} • Bài ${lesson.num}</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px;background:linear-gradient(135deg, var(--primary-soft), var(--surface));border-color:color-mix(in srgb, var(--primary) 30%, var(--border));">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;">
+          <div>
+            <span class="tag tag-primary">Sẵn sàng ôn tập FSRS</span>
+            <h2 style="font-size:22px;font-weight:900;margin-top:6px;">
+              ${mem.due > 0 ? `Có ${mem.due} từ đến hạn ôn ngay hôm nay` : `Tuyệt vời! Bạn đã hoàn thành các từ đến hạn`}
+            </h2>
+            <p style="font-size:13.5px;color:var(--text-secondary);margin-top:3px;">
+              ${mem.due > 0 ? "Hệ thống ưu tiên đẩy các từ bạn bấm Quên / Khó lên trước." : `Bấm bắt đầu để ôn luyện ${dueWords.length} từ trong Bài ${lesson.num} (${esc(book.title)}).`}
+            </p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.startDueFlashcards()" class="btn btn-lg btn-primary">🗂️ Ôn Flashcard FSRS (${dueWords.length} từ)</button>
+            <button onclick="App.startDueMatch()" class="btn btn-outline">🀄 Ghép thẻ bộ từ này</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick-cards-row" style="margin-bottom:18px;">
+        <div class="card-compact" style="border-left:4px solid var(--jade);">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Thuộc lòng (Dễ)</div>
+          <div style="font-size:28px;font-weight:900;color:var(--jade);">${mem.easy}</div>
+          <div style="font-size:12px;color:var(--text-secondary);">Khoảng lặp dài hạn (4+ ngày)</div>
+        </div>
+        <div class="card-compact" style="border-left:4px solid var(--ocean);">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Đang nhớ (Tốt)</div>
+          <div style="font-size:28px;font-weight:900;color:var(--ocean);">${mem.good}</div>
+          <div style="font-size:12px;color:var(--text-secondary);">Đang củng cố ký ức (1–3 ngày)</div>
+        </div>
+        <div class="card-compact" style="border-left:4px solid var(--amber);">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Còn khó</div>
+          <div style="font-size:28px;font-weight:900;color:var(--amber);">${mem.hard}</div>
+          <div style="font-size:12px;color:var(--text-secondary);">Ưu tiên lặp lại sớm</div>
+        </div>
+        <div class="card-compact" style="border-left:4px solid var(--primary);">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Quên / Chưa học</div>
+          <div style="font-size:28px;font-weight:900;color:var(--primary);">${mem.forgot} <span style="font-size:14px;color:var(--text-muted);font-weight:700;">/ ${mem.unseen} mới</span></div>
+          <div style="font-size:12px;color:var(--text-secondary);">Cần kích hoạt lại bằng Flashcard</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+        <div class="card">
+          <h3 style="font-size:15.5px;font-weight:800;margin-bottom:6px;">📊 Biểu đồ lượt ôn 7 ngày gần nhất</h3>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px;">Mỗi thẻ Flashcard, bài viết, luyện nói hoặc câu kiểm tra đều cộng lượt ôn và duy trì chuỗi Streak 🔥.</p>
+          ${buildWeeklyChartHTML(weekly)}
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+            <h3 style="font-size:15.5px;font-weight:800;">⚠️ Từ vựng khó nhớ cần ưu tiên</h3>
+            ${hardWords.length ? `<button onclick="App.startHardWordsReview()" class="btn btn-sm btn-primary">Ôn nhóm này</button>` : ""}
+          </div>
+          ${
+            hardWords.length
+              ? `<div style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;">
+                  ${hardWords
+                    .map(
+                      (w) => `
+                      <div class="card-compact" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;">
+                        <div>
+                          <span class="hanzi" style="font-size:19px;font-weight:900;margin-right:8px;">${esc(fmt(w.hz))}</span>
+                          <span style="font-size:13px;font-weight:700;color:var(--primary);">${esc(w.py)}</span>
+                          <div style="font-size:12.5px;color:var(--text-secondary);">${esc(w.vi)} • <span style="color:var(--text-muted);">${esc(w.bookTitle)} B.${w.lessonNum}</span></div>
+                        </div>
+                        <div style="display:flex;gap:5px;">
+                          <button onclick="VoiceService.speak('${escJs(w.hz)}')" class="btn btn-sm btn-outline">🔊</button>
+                          <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="btn btn-sm btn-subtle">3 VD</button>
+                        </div>
+                      </div>
+                    `
+                    )
+                    .join("")}
+                </div>`
+              : `<div style="font-size:13px;color:var(--text-muted);padding:16px 0;">Chưa có từ nào bị đánh dấu Quên/Khó. Khi bạn luyện Flashcard hoặc Trắc nghiệm, các từ cần củng cố sẽ tự động gom về đây!</div>`
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  function setMemoryScope(scope) {
+    st.memoryScope = scope;
+    renderCurrentView();
+  }
+
+  function startDueFlashcards() {
+    const due = Store.getDueWords(st.memoryScope);
+    launchCustomDeckPractice(due, st.memoryScope === "lesson" ? "Ôn FSRS bài đang học" : "Trạm ôn ký ức FSRS", "flashcard");
+  }
+
+  function startDueMatch() {
+    const due = Store.getDueWords(st.memoryScope);
+    launchCustomDeckPractice(due, "Ghép thẻ FSRS cần ôn", "quiz");
+  }
+
+  function startHardWordsReview() {
+    const hard = Store.getHardWords();
+    if (hard.length) launchCustomDeckPractice(hard, "Từ vựng khó nhớ", "flashcard");
+  }
+
+  // ==========================================================================
+  // VIEW 4: TOCFL MOCK EXAM CENTER (CAT IRT 25' + BAND A / B / C)
+  // ==========================================================================
+  function openExamConfig(mode, band) {
+    st.examCfg.mode = mode || "cat";
+    st.examCfg.band = band || "A";
+    st.examCfg.script = Store.state.scriptMode || "tc";
+
+    const titleEl = el("tcfg-title");
+    const descEl = el("tcfg-desc");
+    if (titleEl) {
+      titleEl.textContent =
+        st.examCfg.mode === "cat"
+          ? "🏆 Cấu hình Đề Thi Thử TOCFL CAT (Thích Ứng IRT)"
+          : `📘 Cấu hình Đề Thi Thử TOCFL Band ${st.examCfg.band}`;
+    }
+    if (descEl) {
+      descEl.textContent =
+        st.examCfg.mode === "cat"
+          ? "Hệ thống CAT tự động điều chỉnh độ khó (A1 → C1) theo câu trả lời đúng/sai của bạn trong 25 phút."
+          : `Đề thi chuẩn cấu trúc SC-TOP cho Band ${st.examCfg.band} kèm giải thích đáp án và quy đổi điểm 0–800.`;
+    }
+    syncExamCfgButtons();
+    const modal = el("modal-tocfl-config");
+    if (modal) modal.classList.remove("hidden");
+  }
+
+  function syncExamCfgButtons() {
+    ["both", "listening", "reading"].forEach((s) => {
+      const b = el(`tcfg-skill-${s}`);
+      if (b) b.classList.toggle("active", st.examCfg.skill === s);
+    });
+    ["tc", "sc"].forEach((sc) => {
+      const b = el(`tcfg-script-${sc}`);
+      if (b) b.classList.toggle("active", st.examCfg.script === sc);
+    });
+  }
+
+  function setExamCfg(key, val) {
+    st.examCfg[key] = val;
+    syncExamCfgButtons();
+  }
+
+  function pickNextCatQuestion(pool, targetTheta, preferSkill) {
+    if (!pool.length) return null;
+    let candidates = pool;
+    if (preferSkill && pool.some((q) => q.skill === preferSkill)) {
+      candidates = pool.filter((q) => q.skill === preferSkill);
+    }
+    candidates.sort((a, b) => Math.abs(a.diff - targetTheta) - Math.abs(b.diff - targetTheta));
+    const topSlice = candidates.slice(0, Math.min(3, candidates.length));
+    const chosen = topSlice[Math.floor(Math.random() * topSlice.length)];
+    const idx = pool.findIndex((q) => q.id === chosen.id);
+    if (idx >= 0) pool.splice(idx, 1);
+    return chosen;
+  }
+
+  function buildBandQuestionList(band, skill) {
+    const bySkill = DB.TOCFL_BANK.filter((q) => skill === "both" || q.skill === skill);
+    let primary = bySkill.filter((q) => q.band === band);
+    // Ensure Band B & C always have a robust multi-question paper by supplementing adjacent difficulties
+    if (band === "C" && primary.length < 8) {
+      const extra = bySkill.filter((q) => q.level === "B2" || q.level === "B1");
+      primary = [...primary, ...shuffle(extra)].slice(0, Math.min(10, bySkill.length));
+    } else if (band === "B" && primary.length < 10) {
+      const extra = bySkill.filter((q) => q.level === "A2" || q.level === "C1");
+      primary = [...primary, ...shuffle(extra)].slice(0, Math.min(12, bySkill.length));
+    }
+    // Order: Listening first, then Reading (matches official SC-TOP exam order)
+    const listen = shuffle(primary.filter((q) => q.skill === "listening"));
+    const read = shuffle(primary.filter((q) => q.skill === "reading"));
+    return [...listen, ...read];
+  }
+
+  function launchConfiguredExam() {
+    closeModal("modal-tocfl-config");
+    stopExamTimer();
+    Voice.stopAll();
+
+    const { mode, band, skill, script } = st.examCfg;
+    const isCat = mode === "cat";
+
+    let questions = [];
+    let catPool = [];
+    let catTargetCount = 0;
+
+    if (isCat) {
+      catPool = shuffle(DB.TOCFL_BANK.filter((q) => skill === "both" || q.skill === skill));
+      catTargetCount = Math.min(skill === "both" ? 14 : 10, catPool.length);
+      const firstSkill = skill === "both" ? "listening" : skill;
+      const firstQ = pickNextCatQuestion(catPool, 2.0, firstSkill);
+      if (firstQ) questions.push(firstQ);
+    } else {
+      questions = buildBandQuestionList(band, skill);
+    }
+
+    st.exam = {
+      phase: "taking",
+      mode,
+      band: isCat ? "CAT" : band,
+      skill,
+      script,
+      questions,
+      currentIdx: 0,
+      answers: {},
+      remainingSec: isCat ? 25 * 60 : 35 * 60,
+      timerId: null,
+      catTargetCount,
+      catTheta: 2.0,
+      catPool,
+      result: null
+    };
+
+    st.exam.timerId = setInterval(() => {
+      if (!st.exam || st.exam.phase !== "taking") {
+        stopExamTimer();
+        return;
+      }
+      st.exam.remainingSec--;
+      const tEl = el("exam-timer-val");
+      if (tEl) tEl.textContent = formatMMSS(st.exam.remainingSec);
+      if (st.exam.remainingSec <= 0) {
+        submitExam(true);
+      }
+    }, 1000);
+
+    st.view = "tocfl";
+    syncNavHighlight();
+    renderCurrentView();
+  }
+
+  function renderTocfl(main) {
+    if (st.exam && st.exam.phase === "taking") {
+      renderExamRoom(main);
+      return;
+    }
+    if (st.exam && st.exam.phase === "result") {
+      renderExamResult(main);
+      return;
+    }
+
+    // Lobby View
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>🏆 Phòng Thi Thử TOCFL Chuẩn SC-TOP (Đài Loan)</h1>
+          <p>Mô phỏng kỳ thi Năng lực Hoa ngữ TOCFL mới nhất với 2 chế độ: <strong>CAT Thích Ứng IRT (25 phút)</strong> và <strong>Đề theo Band A / B / C</strong>. Có giọng đọc zh-TW Nam/Nữ tự động &amp; chấm điểm thang 0–800.</p>
+        </div>
+        <button onclick="App.go('calculator')" class="btn btn-outline">🧮 Công cụ tính điểm SC-TOP</button>
+      </div>
+
+      <!-- Featured CAT IRT Exam Card -->
+      <div class="card" style="margin-bottom:18px;background:linear-gradient(135deg, var(--ocean-soft), var(--surface));border-color:var(--ocean-border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+          <div style="max-width:680px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <span class="tag tag-ocean">⭐ ĐỀ XUẤT SỐ 1 • CHUẨN CAT ĐÀI LOAN</span>
+              <span class="tag tag-amber">⏱️ 25 phút • Thích ứng độ khó IRT</span>
+            </div>
+            <h2 style="font-size:21px;font-weight:900;line-height:1.25;">Thi Thử TOCFL Thích Ứng (CAT IRT) — Đo Trình Độ Từ A1 → C1</h2>
+            <p style="font-size:13.5px;color:var(--text-secondary);margin-top:6px;">
+              Trả lời đúng hệ thống tự động tăng độ khó (A1 → A2 → B1 → B2 → C1), trả lời sai tự hạ độ khó để xác định chính xác cấp độ TOCFL thực tế của bạn chỉ sau 14 câu hỏi Nghe &amp; Đọc.
+            </p>
+          </div>
+          <button onclick="App.openExamConfig('cat', 'CAT')" class="btn btn-lg btn-ocean">🚀 Vào phòng thi CAT ngay</button>
+        </div>
+      </div>
+
+      <!-- Band A / B / C Mock Papers -->
+      <div class="section-heading">
+        <h3>📘 Chọn Đề Thi Thử Theo Band (Nghe Hiểu + Đọc Hiểu)</h3>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:22px;">
+        ${[
+          {
+            band: "A",
+            title: "TOCFL Band A (入門 • 基礎)",
+            sub: "Trình độ A1 – A2 • 15–20 câu hỏi",
+            desc: "Phù hợp người học xong Đương Đại 1–2 hoặc Thời Đại 1–2. Chủ đề đời sống, ăn uống, MRT, thuê nhà, khám bệnh.",
+            color: "#d97706",
+            target: "Đạt chuẩn ≥ 710 (A1) / ≥ 885 (A2)"
+          },
+          {
+            band: "B",
+            title: "TOCFL Band B (進階 • 高階)",
+            sub: "Trình độ B1 – B2 • Xin học bổng & Du học",
+            desc: "Phù hợp người học Đương Đại 3 trở lên. Tập trung phỏng vấn việc làm, văn hóa xã hội, bảo vệ môi trường, báo chí.",
+            color: "#0284c7",
+            target: "Đạt chuẩn ≥ 970 (B1) / ≥ 1125 (B2)"
+          },
+          {
+            band: "C",
+            title: "TOCFL Band C (流利 • 精通)",
+            sub: "Trình độ C1 – C2 • Học thuật & Chuyên gia",
+            desc: "Thử thách câu nghe & đoạn đọc chuyên sâu về kinh tế văn sáng, chính sách đô thị và văn hóa học thuật Đài Loan.",
+            color: "#7c3aed",
+            target: "Đạt chuẩn ≥ 1210 (C1) / ≥ 1345 (C2)"
+          }
+        ]
+          .map(
+            (b) => `
+            <div class="card" style="display:flex;flex-direction:column;gap:10px;border-top:4px solid ${b.color};">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="tag" style="background:${b.color}18;color:${b.color};">Band ${b.band}</span>
+                <span style="font-size:12px;font-weight:700;color:var(--text-muted);">${esc(b.target)}</span>
+              </div>
+              <h3 style="font-size:17px;font-weight:900;">${esc(b.title)}</h3>
+              <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">${esc(b.sub)}</div>
+              <p style="font-size:13px;color:var(--text-muted);flex:1;">${esc(b.desc)}</p>
+              <button onclick="App.openExamConfig('band', '${b.band}')" class="btn btn-primary" style="background:${b.color};width:100%;">
+                Bắt đầu thi Band ${b.band} ➔
+              </button>
+            </div>
+          `
+          )
+          .join("")}
+      </div>
+
+      <!-- Exam History -->
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+          <h3 style="font-size:16px;font-weight:800;">📜 Lịch sử các lần thi thử của bạn</h3>
+          <span class="tag">${Store.state.examHistory.length} bài thi</span>
+        </div>
+        ${
+          Store.state.examHistory.length
+            ? `<div style="overflow-x:auto;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Ngày thi</th>
+                      <th>Chế độ</th>
+                      <th>Kỹ năng</th>
+                      <th>Nghe / Đọc</th>
+                      <th>Tổng điểm</th>
+                      <th>Kết quả SC-TOP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${Store.state.examHistory
+                      .map(
+                        (ex) => `
+                        <tr>
+                          <td>${esc(ex.date)}</td>
+                          <td><strong>${esc(ex.mode === "cat" ? "CAT IRT 25'" : "Band " + ex.band)}</strong></td>
+                          <td>${ex.skill === "both" ? "Nghe + Đọc" : ex.skill === "listening" ? "Nghe" : "Đọc"}</td>
+                          <td>${ex.listenScore} / ${ex.readScore} (${ex.correct}/${ex.total})</td>
+                          <td><strong style="color:var(--primary);">${ex.totalScore}</strong></td>
+                          <td><span class="tag tag-jade">${esc(ex.level)}</span></td>
+                        </tr>
+                      `
+                      )
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>`
+            : `<div style="font-size:13.5px;color:var(--text-muted);padding:10px 0;">Bạn chưa có lịch sử thi thử nào. Hãy chọn <strong>CAT IRT</strong> hoặc <strong>Band A</strong> ở trên để bắt đầu!</div>`
+        }
+      </div>
+    `;
+  }
+
+  function renderExamRoom(main) {
+    const ex = st.exam;
+    const q = ex.questions[ex.currentIdx];
+    const totalTarget = ex.mode === "cat" ? ex.catTargetCount : ex.questions.length;
+    const answeredCount = Object.keys(ex.answers).length;
+    const chosen = ex.answers[q.id];
+    const isLast = ex.mode === "cat" ? ex.currentIdx + 1 >= totalTarget : ex.currentIdx + 1 >= ex.questions.length;
+    const letters = ["A", "B", "C", "D"];
+
+    main.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="tag tag-ocean">${ex.mode === "cat" ? "🏆 TOCFL CAT IRT" : "📘 TOCFL Band " + esc(ex.band)}</span>
+          <span class="tag tag-amber">Cấp câu hỏi: ${esc(q.level)}</span>
+          <span class="tag">${ex.script === "tc" ? "繁體 Phồn thể" : "简体 Giản thể"}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="match-stat-pill">⏱️ <span id="exam-timer-val">${formatMMSS(ex.remainingSec)}</span></span>
+          <button onclick="App.exitExam()" class="btn btn-sm btn-outline">Thoát phòng thi</button>
+          <button onclick="App.submitExam(false)" class="btn btn-sm btn-primary">✓ Nộp bài (${answeredCount}/${totalTarget})</button>
+        </div>
+      </div>
+
+      <div class="exam-layout">
+        <!-- QUESTION CARD -->
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <span style="font-size:13px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">
+              Câu ${ex.currentIdx + 1} / ${totalTarget} • ${esc(q.part)}
+            </span>
+            ${
+              ex.mode === "cat"
+                ? `<span class="tag tag-primary">IRT θ = ${ex.catTheta.toFixed(1)} / 5.0</span>`
+                : ""
+            }
+          </div>
+
+          ${
+            q.skill === "listening"
+              ? `
+                <div class="card-compact" style="background:var(--bg-subtle);text-align:center;margin-bottom:16px;padding:18px;">
+                  <div style="font-size:12.5px;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:10px;">
+                    🎧 PHẦN NGHE HIỂU — BẤM NGHE ĐOẠN HỘI THOẠI GIỌNG ĐÀI LOAN (zh-TW)
+                  </div>
+                  <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+                    <button onclick="App.playExamAudio(1.0)" class="btn btn-primary">🔊 Phát đoạn nghe (1.0x)</button>
+                    <button onclick="App.playExamAudio(0.8)" class="btn btn-outline">🐢 Nghe chậm (0.8x)</button>
+                    <button onclick="VoiceService.stopAll()" class="btn btn-subtle">⏹ Dừng</button>
+                  </div>
+                  <div id="exam-audio-status" style="font-size:12.5px;color:var(--text-secondary);margin-top:8px;">
+                    ${st.examPlayingAudio ? "🔊 Đang phát hội thoại giọng zh-TW..." : "Lưu ý: Bản chép lời (Transcript) sẽ được mở sau khi bạn nộp bài."}
+                  </div>
+                </div>
+              `
+              : `
+                <div class="card-compact hanzi" style="background:var(--bg-subtle);font-size:18px;line-height:1.75;padding:18px 20px;margin-bottom:16px;font-weight:500;">
+                  ${esc(fmt(q.passage, ex.script))}
+                </div>
+              `
+          }
+
+          <div class="hanzi" style="font-size:19px;font-weight:800;margin-bottom:14px;line-height:1.45;">
+            ${esc(fmt(q.question, ex.script))}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            ${q.options
+              .map(
+                (opt, i) => `
+                <button onclick="App.selectExamOption(${i})" class="choice-row ${chosen === i ? "is-selected" : ""}">
+                  <span class="tag ${chosen === i ? "tag-primary" : ""}" style="min-width:28px;justify-content:center;">${letters[i]}</span>
+                  <span class="hanzi" style="font-size:16px;">${esc(fmt(opt, ex.script))}</span>
+                </button>
+              `
+              )
+              .join("")}
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
+            <button onclick="App.stepExam(-1)" ${ex.currentIdx === 0 ? "disabled" : ""} class="btn btn-outline">⬅ Câu trước</button>
+            ${
+              isLast
+                ? `<button onclick="App.submitExam(false)" class="btn btn-jade">🏆 Hoàn thành &amp; Chấm điểm SC-TOP</button>`
+                : `<button onclick="App.stepExam(1)" class="btn btn-primary">${ex.mode === "cat" && ex.currentIdx === ex.questions.length - 1 ? "Câu tiếp (IRT Thích ứng) ➔" : "Câu tiếp ➔"}</button>`
+            }
+          </div>
+        </div>
+
+        <!-- RIGHT NAVIGATOR PANEL -->
+        <aside class="card" style="padding:16px;">
+          <div style="font-size:13px;font-weight:800;margin-bottom:8px;">📋 Danh sách câu hỏi</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">
+            Đã trả lời: <strong>${answeredCount} / ${totalTarget}</strong>
+          </div>
+          <div class="progress-track" style="margin-bottom:14px;">
+            <div class="progress-fill" style="width:${Math.round((answeredCount / Math.max(1, totalTarget)) * 100)}%;"></div>
+          </div>
+
+          <div class="exam-q-grid">
+            ${Array.from({ length: totalTarget })
+              .map((_, i) => {
+                const item = ex.questions[i];
+                const isCur = i === ex.currentIdx;
+                const isAns = item && ex.answers[item.id] !== undefined;
+                const disabled = !item;
+                return `<button onclick="App.jumpExamQ(${i})" ${disabled ? "disabled" : ""} class="exam-q-dot ${isCur ? "is-current" : isAns ? "is-answered" : ""}">${i + 1}</button>`;
+              })
+              .join("")}
+          </div>
+
+          <div style="margin-top:14px;font-size:12px;color:var(--text-muted);line-height:1.5;">
+            ${
+              ex.mode === "cat"
+                ? "💡 Trong chế độ <strong>CAT IRT</strong>, các câu tiếp theo sẽ được sinh động dựa trên kết quả câu hiện tại."
+                : "💡 Bạn có thể bấm số bất kỳ để quay lại kiểm tra đáp án trước khi nộp bài."
+            }
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  function playExamAudio(rate) {
+    if (!st.exam) return;
+    const q = st.exam.questions[st.exam.currentIdx];
+    if (!q || !q.audioTurns) return;
+    const lines = q.audioTurns.map((t) => ({ gender: t[0], zh: t[1] }));
+    st.examPlayingAudio = true;
+    const statusEl = el("exam-audio-status");
+    if (statusEl) statusEl.textContent = "🔊 Đang phát hội thoại giọng zh-TW...";
+    Voice.playDialogueSequence(
+      lines,
+      0,
+      rate || 1.0,
+      (idx) => {
+        const s = el("exam-audio-status");
+        if (s) s.textContent = `🔊 Đang phát lượt thoại ${idx + 1}/${lines.length}...`;
+      },
+      () => {
+        st.examPlayingAudio = false;
+        const s = el("exam-audio-status");
+        if (s) s.textContent = "✅ Đã phát xong đoạn nghe — bạn có thể bấm phát lại.";
+      }
     );
   }
 
-  function setCardExampleFilter(filterVal, queryOverride) {
+  function selectExamOption(optIdx) {
+    if (!st.exam || st.exam.phase !== "taking") return;
+    const q = st.exam.questions[st.exam.currentIdx];
     Voice.playEffect("pop");
-    ui.exampleFilter = filterVal;
-    if (queryOverride !== undefined) {
-      ui.exampleQueryOverride = queryOverride;
-    }
-    const list = Store.getVocab();
-    const item = list[ui.vocabIdx];
-    if (item) renderCardExamplesBox(item);
+    st.exam.answers[q.id] = optIdx;
+    renderCurrentView();
   }
 
-  function renderCardExamplesBox(item) {
-    const targetQuery = ui.exampleQueryOverride || item.hz;
-    const data = DB.getThreeExamplesFor(targetQuery);
-    const chars = Array.from(item.hz);
+  function stepExam(delta) {
+    if (!st.exam || st.exam.phase !== "taking") return;
+    Voice.stopAll();
+    st.examPlayingAudio = false;
 
-    // Render character selector pills if the word has >= 2 chars
-    const charSelectorEl = el("vc-ex-char-selector");
-    if (charSelectorEl) {
-      let pillsHtml = `<button onclick="App.setCardExampleFilter('${ui.exampleFilter}', '')" class="tag ${
-        targetQuery === item.hz ? "tag-primary" : ""
-      }">Từ 『${item.hz}』</button>`;
-      if (chars.length > 1) {
-        pillsHtml += chars
-          .map(
-            (c) =>
-              `<button onclick="App.setCardExampleFilter('${ui.exampleFilter}', '${c}')" class="tag ${
-                targetQuery === c ? "tag-primary" : ""
-              }">Chữ 『${c}』</button>`
-          )
-          .join("");
+    const ex = st.exam;
+    if (delta > 0 && ex.mode === "cat" && ex.currentIdx === ex.questions.length - 1 && ex.questions.length < ex.catTargetCount) {
+      const curQ = ex.questions[ex.currentIdx];
+      const chosen = ex.answers[curQ.id];
+      if (chosen === curQ.correctIdx) {
+        ex.catTheta = Math.min(5.0, ex.catTheta + 0.85);
+      } else {
+        ex.catTheta = Math.max(1.0, ex.catTheta - 0.7);
       }
-      pillsHtml += `<button onclick="App.openExamplesModal('${targetQuery}')" class="tag tag-amber" title="Mở bảng tra cứu chi tiết 3 ví dụ & từ ghép">🔍 Mở rộng</button>`;
-      charSelectorEl.innerHTML = pillsHtml;
+      const preferSkill =
+        ex.skill === "both"
+          ? ex.questions.length < Math.ceil(ex.catTargetCount / 2)
+            ? "listening"
+            : "reading"
+          : ex.skill;
+      const nextQ = pickNextCatQuestion(ex.catPool, ex.catTheta, preferSkill);
+      if (nextQ) {
+        ex.questions.push(nextQ);
+        ex.currentIdx++;
+        renderCurrentView();
+        return;
+      }
     }
 
-    // Update filter tabs ("Cả 3 ví dụ" | "VD 1" | "VD 2" | "VD 3")
-    ["all", 0, 1, 2].forEach((k) => {
-      const btn = el("vc-ex-tab-" + k);
-      if (btn) btn.classList.toggle("active", String(ui.exampleFilter) === String(k));
+    const nextIdx = ex.currentIdx + delta;
+    if (nextIdx >= 0 && nextIdx < ex.questions.length) {
+      ex.currentIdx = nextIdx;
+      renderCurrentView();
+    }
+  }
+
+  function jumpExamQ(idx) {
+    if (!st.exam || !st.exam.questions[idx]) return;
+    Voice.stopAll();
+    st.examPlayingAudio = false;
+    st.exam.currentIdx = idx;
+    renderCurrentView();
+  }
+
+  function computeSkillScaledScore(qs, answers, mode, band) {
+    if (!qs.length) return null;
+    let earnedWeight = 0;
+    let maxWeight = 0;
+    qs.forEach((q) => {
+      const w = 1 + q.diff * 0.45;
+      maxWeight += w;
+      if (answers[q.id] === q.correctIdx) earnedWeight += w;
     });
+    const ratio = maxWeight ? earnedWeight / maxWeight : 0;
+    let ceilScore = 760;
+    let floorScore = 180;
+    if (mode === "band") {
+      if (band === "A") { ceilScore = 495; floorScore = 160; }
+      else if (band === "B") { ceilScore = 625; floorScore = 240; }
+      else if (band === "C") { ceilScore = 780; floorScore = 300; }
+    } else {
+      // CAT adaptive ceiling depends on highest difficulty questions answered correctly
+      const maxDiffRight = qs.reduce((m, q) => (answers[q.id] === q.correctIdx ? Math.max(m, q.diff) : m), 1);
+      ceilScore = [360, 445, 540, 630, 745][Math.min(4, Math.max(0, maxDiffRight - 1))];
+      floorScore = 165;
+    }
+    if (earnedWeight === 0) return 120;
+    return Math.round(floorScore + ratio * (ceilScore - floorScore));
+  }
 
-    const listWrap = el("vc-examples-list");
-    if (!listWrap) return;
+  function submitExam(autoTimeout) {
+    if (!st.exam) return;
+    const ex = st.exam;
+    stopExamTimer();
+    Voice.stopAll();
 
-    const toRender =
-      ui.exampleFilter === "all"
-        ? data.examples
-        : [data.examples[Number(ui.exampleFilter)] || data.examples[0]];
+    const listenQs = ex.questions.filter((q) => q.skill === "listening");
+    const readQs = ex.questions.filter((q) => q.skill === "reading");
 
-    listWrap.innerHTML = toRender
-      .map((ex, idx) => {
-        const safeZh = (ex.zh || "").replace(/'/g, "\\'");
-        const safePy = (ex.py || "").replace(/'/g, "\\'");
-        const safeVi = (ex.vi || "").replace(/'/g, "\\'");
-        return `
-        <div style="padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--border);display:flex;flex-direction:column;gap:3px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:12px;font-weight:800;color:var(--text-muted);">${ex.level}</span>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button onclick="VoiceService.speak('${safeZh}')" class="tag tag-primary" title="Nghe câu ví dụ này">🔊 Nghe</button>
-              <button onclick="App.practiceExampleInSpeak('${safeZh}', '${safePy}', '${safeVi}', 'Ví dụ với 『${targetQuery}』')" class="tag" title="Chuyển sang Bước 3 để thu âm & chấm phát âm câu ví dụ này">🎙️ Tập nói</button>
+    let lScore = computeSkillScaledScore(listenQs, ex.answers, ex.mode, ex.band);
+    let rScore = computeSkillScaledScore(readQs, ex.answers, ex.mode, ex.band);
+    if (lScore === null) lScore = rScore || 0;
+    if (rScore === null) rScore = lScore || 0;
+
+    const correct = ex.questions.filter((q) => ex.answers[q.id] === q.correctIdx).length;
+    const evalRes = DB.evaluateTOCFLScore(lScore, rScore);
+
+    ex.result = {
+      listenScore: lScore,
+      readScore: rScore,
+      totalScore: evalRes.total,
+      level: evalRes.level,
+      color: evalRes.color,
+      correct,
+      total: ex.questions.length,
+      autoTimeout: !!autoTimeout
+    };
+    ex.phase = "result";
+
+    Store.saveExamResult({
+      mode: ex.mode,
+      band: ex.band,
+      skill: ex.skill,
+      listenScore: lScore,
+      readScore: rScore,
+      totalScore: evalRes.total,
+      level: evalRes.level,
+      correct,
+      total: ex.questions.length
+    });
+    Voice.playEffect("complete");
+    syncTopBar();
+    renderCurrentView();
+  }
+
+  function exitExam() {
+    stopExamTimer();
+    Voice.stopAll();
+    st.exam = null;
+    renderCurrentView();
+  }
+
+  function renderExamResult(main) {
+    const ex = st.exam;
+    const res = ex.result;
+    const letters = ["A", "B", "C", "D"];
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>🏆 Kết Quả Thi Thử TOCFL (Chuẩn SC-TOP)</h1>
+          <p>${res.autoTimeout ? "⏰ Hết giờ làm bài — hệ thống đã tự động thu bài và chấm điểm." : "Đã lưu kết quả vào lịch sử thi thử và cộng +25 XP."}</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button onclick="App.exitExam()" class="btn btn-outline">⬅ Về sảnh Thi TOCFL</button>
+          <button onclick="App.openExamConfig('${escJs(ex.mode)}','${escJs(ex.band)}')" class="btn btn-primary">🔄 Thi đề mới</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:18px;border-top:5px solid ${esc(res.color)};">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+          <div>
+            <span class="tag" style="background:${esc(res.color)}18;color:${esc(res.color)};">CHỨNG CHỈ QUY ĐỔI SC-TOP</span>
+            <h2 style="font-size:26px;font-weight:900;margin-top:6px;color:${esc(res.color)};">${esc(res.level)}</h2>
+            <p style="font-size:13.5px;color:var(--text-secondary);margin-top:4px;">
+              Trả lời đúng <strong>${res.correct}/${res.total} câu</strong> (${Math.round((res.correct / Math.max(1, res.total)) * 100)}%) •
+              ${ex.skill === "both" ? "Đánh giá đủ 2 kỹ năng Nghe & Đọc." : "Thi 1 kỹ năng (kỹ năng còn lại ước lượng tương đương để quy đổi tổng điểm)."}
+            </p>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <div class="card-compact" style="background:var(--bg-subtle);text-align:center;min-width:96px;">
+              <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);">NGHE HIỂU</div>
+              <div style="font-size:24px;font-weight:900;">${res.listenScore}</div>
+            </div>
+            <div class="card-compact" style="background:var(--bg-subtle);text-align:center;min-width:96px;">
+              <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);">ĐỌC HIỂU</div>
+              <div style="font-size:24px;font-weight:900;">${res.readScore}</div>
+            </div>
+            <div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);text-align:center;min-width:110px;">
+              <div style="font-size:11.5px;font-weight:800;color:var(--primary-text);">TỔNG SC-TOP</div>
+              <div style="font-size:24px;font-weight:900;color:var(--primary);">${res.totalScore}</div>
             </div>
           </div>
-          <div class="hanzi" style="font-size:18px;font-weight:900;margin-top:2px;">${highlightQueryInHanzi(
-            ex.zh,
-            targetQuery
-          )}</div>
-          <div style="font-size:13px;color:var(--primary);font-weight:700;">${ex.py}</div>
-          <div style="font-size:13px;color:var(--text-secondary);">${ex.vi}</div>
-        </div>`;
-      })
-      .join("");
-  }
+        </div>
+      </div>
 
-  function openExamplesModal(queryStr) {
-    Voice.playEffect("pop");
-    const list = Store.getVocab();
-    const curItem = list[ui.vocabIdx] || DB.VOCAB_DB[0];
-    const q = DB.toTraditional((queryStr || curItem.hz).trim());
-    const data = DB.getThreeExamplesFor(q);
-    Voice.speak(q);
+      <div class="section-heading">
+        <h3>📝 Chi Tiết Đáp Án, Bản Chép Lời &amp; Giải Thích Từng Câu</h3>
+      </div>
 
-    if (el("exm-query-hanzi")) el("exm-query-hanzi").textContent = q;
-    const py =
-      DB.CHAR_PINYIN_MAP[q] ||
-      (DB.VOCAB_DB.find((v) => v.hz === q)?.py) ||
-      Array.from(q).map((c) => DB.CHAR_PINYIN_MAP[c] || "").join(" ");
-    if (el("exm-query-sub")) {
-      const matchedWord = DB.VOCAB_DB.find((v) => v.hz === q);
-      el("exm-query-sub").textContent = matchedWord
-        ? `${matchedWord.py} • [${matchedWord.hv || ""}] • ${matchedWord.vi}`
-        : `Phiên âm: ${py || "zh-TW"} • Bấm vào từng chữ hoặc từ ghép bên dưới để đổi từ tra cứu`;
-    }
-
-    const etyNotes = DB.getWordEtymology(q);
-    if (el("exm-etymology")) {
-      el("exm-etymology").innerHTML = etyNotes.map((n) => `<div>• ${n}</div>`).join("");
-    }
-
-    const compWrap = el("exm-compounds");
-    if (compWrap) {
-      if (data.compounds.length > 0) {
-        compWrap.innerHTML = data.compounds
-          .map(
-            (c) => `
-          <button onclick="App.openExamplesModal('${c.hz}')" class="pill-btn ${
-              c.hz === q ? "pill-primary" : ""
-            }">
-            <span class="hanzi" style="font-weight:900;font-size:15px;">${c.hz}</span>
-            <span style="color:var(--primary);">${c.py}</span>
-            <span>(${c.vi})</span>
-          </button>`
-          )
-          .join("");
-      } else {
-        compWrap.innerHTML = `<span style="font-size:13px;color:var(--text-muted);">Chữ độc lập trong bài học</span>`;
-      }
-    }
-
-    const exListEl = el("exm-examples-list");
-    if (exListEl) {
-      exListEl.innerHTML = data.examples
-        .map((ex) => {
-          const safeZh = (ex.zh || "").replace(/'/g, "\\'");
-          const safePy = (ex.py || "").replace(/'/g, "\\'");
-          const safeVi = (ex.vi || "").replace(/'/g, "\\'");
-          return `
-          <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <span class="tag tag-primary">${ex.level}</span>
-              <div style="display:flex;gap:8px;">
-                <button onclick="VoiceService.speak('${safeZh}', 'female')" class="btn btn-sm btn-outline">👩 Nữ đọc</button>
-                <button onclick="VoiceService.speak('${safeZh}', 'male')" class="btn btn-sm btn-outline">👨 Nam đọc</button>
-                <button onclick="App.closeExamplesModal(); App.practiceExampleInSpeak('${safeZh}', '${safePy}', '${safeVi}', 'Ví dụ với 『${q}』')" class="btn btn-sm btn-primary">🎙️ Luyện nói câu này</button>
-              </div>
-            </div>
-            <div class="hanzi" style="font-size:22px;font-weight:900;">${highlightQueryInHanzi(
-              ex.zh,
-              q
-            )}</div>
-            <div style="font-size:14px;color:var(--primary);font-weight:700;">${ex.py}</div>
-            <div style="font-size:14px;color:var(--text-secondary);">${ex.vi}</div>
-          </div>`;
-        })
-        .join("");
-    }
-
-    el("modal-examples")?.classList.remove("hidden");
-  }
-
-  function closeExamplesModal() {
-    el("modal-examples")?.classList.add("hidden");
-  }
-
-  function practiceExampleInSpeak(zh, py, vi, tag) {
-    ui.customSpeakItem = {
-      lesson: 1,
-      part: 1,
-      tag: tag || "Câu ví dụ mở rộng",
-      zh,
-      py,
-      vi,
-      tip: `Đọc rõ từng chữ Hán trong câu ví dụ 『${zh}』 và giữ đúng thanh điệu.`
-    };
-    setStep("speak");
-  }
-
-  // ==========================================================================
-  // STEP 1: 詞彙 Từ vựng, Chiết tự, Tập viết 米字格 & Ngữ pháp
-  // ==========================================================================
-  function setVocabSubMode(mode) {
-    Voice.playEffect("pop");
-    stopAutoPlayVocab();
-    ui.vocabSubMode = mode;
-    ["flashcard", "writing", "grammar"].forEach((m) => {
-      el("vsub-" + m)?.classList.toggle("active", m === mode);
-      el("vocab-" + m + "-view")?.classList.toggle("hidden", m !== mode);
-    });
-    renderVocabStep();
-  }
-
-  function setVocabFilter(mode) {
-    Voice.playEffect("pop");
-    Store.state.vocabFilterMode = mode;
-    ui.vocabIdx = 0;
-    ["all", "unmastered", "hard"].forEach((m) => {
-      el("vfilter-" + m)?.classList.toggle("active", m === mode);
-    });
-    renderVocabStep();
-  }
-
-  function handleVocabSearch(query) {
-    Store.state.searchQuery = query || "";
-    ui.vocabIdx = 0;
-    renderVocabStep();
-  }
-
-  function rateCurrentVocab(level) {
-    const list = Store.getVocab();
-    const item = list[ui.vocabIdx];
-    if (!item) return;
-    Store.setWordMastery(item.id, level);
-    Store.state.stats.vocabReviewed++;
-    if (Store.state.stats.vocabReviewed >= 2) Store.completeComebackTask("t1");
-    if (level === "easy") Voice.playEffect("win");
-    else Voice.playEffect("pop");
-    syncTopBar();
-    renderVocabStep();
-    // Auto-advance after rating
-    setTimeout(() => stepVocab(1), 260);
-  }
-
-  function toggleCurrentBookmark() {
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (!item) return;
-    Voice.playEffect("pop");
-    Store.toggleBookmark(item.id);
-    renderVocabStep();
-  }
-
-  function toggleMaskPinyin() {
-    Voice.playEffect("pop");
-    ui.maskPinyin = !ui.maskPinyin;
-    ui.revealPinyinOnce = false;
-    renderVocabStep();
-  }
-
-  function toggleMaskMeaning() {
-    Voice.playEffect("pop");
-    ui.maskMeaning = !ui.maskMeaning;
-    ui.revealMeaningOnce = false;
-    renderVocabStep();
-  }
-
-  function revealMaskedField(field) {
-    if (field === "pinyin" && ui.maskPinyin) {
-      Voice.playEffect("pop");
-      ui.revealPinyinOnce = !ui.revealPinyinOnce;
-      if (ui.revealPinyinOnce) speakCurrentVocab();
-      renderVocabStep();
-    } else if (field === "meaning" && ui.maskMeaning) {
-      Voice.playEffect("pop");
-      ui.revealMeaningOnce = !ui.revealMeaningOnce;
-      renderVocabStep();
-    }
-  }
-
-  function toggleAutoPlayVocab() {
-    if (ui.autoPlayTimer) {
-      stopAutoPlayVocab();
-      return;
-    }
-    Voice.playEffect("pop");
-    const btn = el("vc-autoplay-btn");
-    if (btn) {
-      btn.classList.add("btn-primary");
-      btn.classList.remove("btn-subtle");
-      btn.textContent = "⏹️ Dừng nghe tự động";
-    }
-    runAutoPlayCycle();
-  }
-
-  function runAutoPlayCycle() {
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (!item) return;
-    Voice.speak(item.hz, Store.state.voiceGender, undefined, () => {
-      ui.autoPlayTimer = setTimeout(() => {
-        if (!ui.autoPlayTimer) return;
-        const list = Store.getVocab();
-        ui.vocabIdx = (ui.vocabIdx + 1) % list.length;
-        renderVocabStep();
-        runAutoPlayCycle();
-      }, 1700);
-    });
-  }
-
-  function stopAutoPlayVocab() {
-    if (ui.autoPlayTimer) {
-      clearTimeout(ui.autoPlayTimer);
-      ui.autoPlayTimer = null;
-    }
-    const btn = el("vc-autoplay-btn");
-    if (btn) {
-      btn.classList.remove("btn-primary");
-      btn.classList.add("btn-subtle");
-      btn.textContent = "🎧 Nghe tự động";
-    }
-  }
-
-  function renderVocabStep() {
-    const list = Store.getVocab();
-    if (!list.length) return;
-    if (ui.vocabIdx >= list.length) ui.vocabIdx = 0;
-    if (ui.vocabIdx < 0) ui.vocabIdx = list.length - 1;
-    const item = list[ui.vocabIdx];
-    const counts = Store.getMasteryCounts();
-
-    if (el("vfilter-all")) el("vfilter-all").textContent = `Tất cả (${counts.total})`;
-    if (el("vfilter-unmastered")) el("vfilter-unmastered").textContent = `Chưa thuộc (${counts.unmastered})`;
-    if (el("vfilter-hard")) el("vfilter-hard").textContent = `Từ khó ⭐ (${counts.hard})`;
-
-    if (ui.vocabSubMode === "flashcard") {
-      if (el("vc-tag")) el("vc-tag").textContent = `Bài ${item.lesson} • Phần ${item.part} • ${item.pos}`;
-      if (el("vc-counter")) el("vc-counter").textContent = `${ui.vocabIdx + 1} / ${list.length}`;
-      if (el("vc-scene")) el("vc-scene").innerHTML = DB.SCENE_SVGS[item.scene] || DB.SCENE_SVGS.greeting;
-      if (el("vc-hanzi")) {
-        el("vc-hanzi").innerHTML = Array.from(item.hz)
-          .map(
-            (ch) =>
-              `<span onclick="App.openExamplesModal('${ch}')" class="speak-char" title="Bấm vào chữ 『${ch}』 để xem 3 câu ví dụ sử dụng chữ này">${ch}</span>`
-          )
-          .join("");
-      }
-
-      // Sync Flashcard Self-Masking Buttons & Fields
-      const maskPyBtn = el("vc-mask-py-btn");
-      if (maskPyBtn) {
-        maskPyBtn.className = ui.maskPinyin ? "tag tag-amber" : "tag";
-        maskPyBtn.textContent = ui.maskPinyin ? "🙈 Đang che Pinyin" : "🙈 Che Pinyin";
-      }
-      const maskViBtn = el("vc-mask-vi-btn");
-      if (maskViBtn) {
-        maskViBtn.className = ui.maskMeaning ? "tag tag-amber" : "tag";
-        maskViBtn.textContent = ui.maskMeaning ? "🙈 Đang che Nghĩa" : "🙈 Che Nghĩa";
-      }
-
-      const pyEl = el("vc-pinyin");
-      if (pyEl) {
-        if (ui.maskPinyin && !ui.revealPinyinOnce) {
-          pyEl.className = "masked-reveal-box";
-          pyEl.textContent = "🔒 Đang che Pinyin • Bấm để hiện & nghe";
-        } else {
-          pyEl.className = "pinyin-display";
-          pyEl.style.cursor = ui.maskPinyin ? "pointer" : "default";
-          pyEl.title = ui.maskPinyin ? "Bấm để che lại Pinyin" : "";
-          pyEl.textContent = item.py;
-        }
-      }
-
-      const hvEl = el("vc-hv");
-      const viEl = el("vc-meaning");
-      if (ui.maskMeaning && !ui.revealMeaningOnce) {
-        if (hvEl) hvEl.classList.add("hidden");
-        if (viEl) {
-          viEl.className = "masked-reveal-box";
-          viEl.textContent = "🔒 Đang che Âm Hán-Việt & Nghĩa • Bấm để xem";
-        }
-      } else {
-        if (hvEl) {
-          hvEl.classList.remove("hidden");
-          hvEl.style.cursor = ui.maskMeaning ? "pointer" : "default";
-          hvEl.textContent = `Âm Hán-Việt: ${item.hv || "—"}`;
-        }
-        if (viEl) {
-          viEl.className = "meaning-display";
-          viEl.style.cursor = ui.maskMeaning ? "pointer" : "default";
-          viEl.title = ui.maskMeaning ? "Bấm để che lại Nghĩa" : "";
-          viEl.textContent = item.vi;
-        }
-      }
-
-      renderCardExamplesBox(item);
-
-      const etyNotes = DB.getWordEtymology(item.hz);
-      if (el("vc-etymology")) {
-        el("vc-etymology").innerHTML =
-          `<div style="font-weight:800;color:var(--primary-text);margin-bottom:4px;">🧩 Chiết tự Bộ thủ &amp; Mẹo nhớ mặt chữ Phồn thể:</div>` +
-          etyNotes.map((n) => `<div>• ${n}</div>`).join("");
-      }
-
-      const mastery = Store.state.wordMastery[item.id] || "";
-      el("srs-btn-hard")?.classList.toggle("active-hard", mastery === "hard");
-      el("srs-btn-good")?.classList.toggle("active-good", mastery === "good");
-      el("srs-btn-easy")?.classList.toggle("active-easy", mastery === "easy");
-
-      const bmBtn = el("vc-bookmark-btn");
-      if (bmBtn) {
-        const isBm = Store.state.bookmarkedIds.has(item.id);
-        bmBtn.textContent = isBm ? "⭐ Đã lưu từ khó" : "☆ Lưu từ khó";
-        bmBtn.className = isBm ? "tag tag-amber" : "tag";
-      }
-
-      const listEl = el("vc-side-list");
-      if (listEl) {
-        listEl.innerHTML = list
-          .map((w, idx) => {
-            const m = Store.state.wordMastery[w.id];
-            const badge = m === "easy" ? "✅" : m === "hard" || Store.state.bookmarkedIds.has(w.id) ? "⭐" : "";
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        ${ex.questions
+          .map((q, idx) => {
+            const chosen = ex.answers[q.id];
+            const isRight = chosen === q.correctIdx;
             return `
-            <button onclick="App.selectVocab(${idx})" class="vocab-row ${idx === ui.vocabIdx ? "active" : ""}">
-              <div>
-                <span class="hanzi" style="font-size:18px;font-weight:800;">${w.hz}</span>
-                <span style="font-size:13px;color:var(--primary);font-weight:700;margin-left:6px;">${w.py}</span>
-                <span style="font-size:12px;color:var(--amber);font-weight:700;margin-left:6px;">[${w.hv || ""}]</span>
-                <div style="font-size:13px;color:var(--text-secondary);">${w.vi}</div>
+              <div class="card" style="padding:18px 20px;border-left:4px solid ${isRight ? "var(--jade)" : "var(--primary)"};">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="tag ${isRight ? "tag-jade" : "tag-primary"}">${isRight ? "✅ Đúng" : "❌ Sai"} • Câu ${idx + 1}</span>
+                    <span class="tag tag-ocean">${esc(q.level)} • ${q.skill === "listening" ? "🎧 Nghe" : "📖 Đọc"}</span>
+                  </div>
+                  ${
+                    q.audioTurns
+                      ? `<button onclick="App.replayResultAudio(${idx})" class="btn btn-sm btn-outline">🔊 Nghe lại</button>`
+                      : ""
+                  }
+                </div>
+
+                ${
+                  q.audioTurns
+                    ? `<div class="card-compact" style="background:var(--bg-subtle);margin-bottom:10px;font-size:13.5px;">
+                        <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin-bottom:4px;">BẢN CHÉP LỜI HỘI THOẠI (TRANSCRIPT):</div>
+                        ${q.audioTurns
+                          .map(
+                            (t) =>
+                              `<div class="hanzi"><strong>${t[0] === "F" ? "👩 Nữ:" : "👨 Nam:"}</strong> ${esc(fmt(t[1], ex.script))}</div>`
+                          )
+                          .join("")}
+                      </div>`
+                    : `<div class="card-compact hanzi" style="background:var(--bg-subtle);margin-bottom:10px;font-size:14.5px;">${esc(fmt(q.passage, ex.script))}</div>`
+                }
+
+                <div class="hanzi" style="font-size:16px;font-weight:800;margin-bottom:8px;">${esc(fmt(q.question, ex.script))}</div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px;margin-bottom:10px;">
+                  ${q.options
+                    .map((opt, oi) => {
+                      const cls =
+                        oi === q.correctIdx
+                          ? "is-correct"
+                          : oi === chosen
+                          ? "is-wrong"
+                          : "";
+                      return `<div class="choice-row ${cls}" style="padding:8px 12px;cursor:default;">
+                        <strong>${letters[oi]}.</strong> <span class="hanzi">${esc(fmt(opt, ex.script))}</span>
+                      </div>`;
+                    })
+                    .join("")}
+                </div>
+
+                <div style="font-size:13px;color:var(--text-secondary);background:var(--amber-soft);border:1px solid var(--amber-border);border-radius:var(--radius-sm);padding:10px 12px;">
+                  <strong>💡 Giải thích:</strong> ${esc(q.explain)}
+                </div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;">
-                <span onclick="event.stopPropagation(); App.openExamplesModal('${w.hz}')" class="tag tag-primary" title="Xem 3 câu ví dụ với từ ${w.hz}">📖 3 ví dụ</span>
-                <span class="tag">${badge} B.${w.lesson}.${w.part}</span>
-              </div>
-            </button>`;
+            `;
           })
-          .join("");
-      }
-    } else if (ui.vocabSubMode === "writing") {
-      renderWritingPad(item);
+          .join("")}
+      </div>
+    `;
+  }
+
+  function replayResultAudio(qIdx) {
+    if (!st.exam || !st.exam.questions[qIdx]) return;
+    const turns = st.exam.questions[qIdx].audioTurns || [];
+    Voice.playDialogueSequence(
+      turns.map((t) => ({ gender: t[0], zh: t[1] })),
+      0,
+      1.0
+    );
+  }
+
+  // ==========================================================================
+  // VIEW 5: SC-TOP TOCFL SCORE CALCULATOR
+  // ==========================================================================
+  function buildCalcResultHTML() {
+    const res = DB.evaluateTOCFLScore(st.calcListen, st.calcRead);
+    const levelsAsc = DB.TOCFL_LEVELS.slice().reverse();
+    const nextLv = levelsAsc.find(
+      (lv) => res.total < lv.minTotal || res.listen < lv.minListen || res.read < lv.minRead
+    );
+
+    return `
+      <div class="card-compact" style="background:${esc(res.color)}12;border:1.5px solid ${esc(res.color)};padding:18px;text-align:center;">
+        <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">KẾT QUẢ QUY ĐỔI CHỨNG CHỈ SC-TOP</div>
+        <div style="font-size:26px;font-weight:900;color:${esc(res.color)};margin:6px 0;">${esc(res.level)}</div>
+        <div style="display:flex;justify-content:center;gap:14px;flex-wrap:wrap;font-size:14px;font-weight:800;margin-top:6px;">
+          <span>🎧 Nghe: ${res.listen}/800</span>
+          <span>📖 Đọc: ${res.read}/800</span>
+          <span style="color:var(--primary);">Σ Tổng: ${res.total}/1600</span>
+        </div>
+        ${
+          nextLv
+            ? `<div style="margin-top:10px;font-size:13px;color:var(--text-secondary);">
+                🎯 Mục tiêu tiếp theo <strong>${esc(nextLv.level)}</strong>: cần thêm
+                ${Math.max(0, nextLv.minTotal - res.total)} tổng điểm
+                ${nextLv.minListen > res.listen ? `• +${nextLv.minListen - res.listen} Nghe` : ""}
+                ${nextLv.minRead > res.read ? `• +${nextLv.minRead - res.read} Đọc` : ""}
+              </div>`
+            : `<div style="margin-top:10px;font-size:13px;font-weight:800;color:var(--jade);">🏅 Bạn đã đạt mức tối đa TOCFL 6 (C2 Tinh Thông)!</div>`
+        }
+      </div>
+    `;
+  }
+
+  function renderCalculator(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>🧮 Công Cụ Tính Điểm &amp; Quy Đổi Chứng Chỉ TOCFL (SC-TOP)</h1>
+          <p>Tra cứu chuẩn quy đổi điểm chính thức của Ủy ban Công tác Thúc đẩy Kỳ thi Năng lực Hoa ngữ Quốc gia Đài Loan (SC-TOP).</p>
+        </div>
+        <button onclick="App.go('tocfl')" class="btn btn-primary">🏆 Thi thử TOCFL ngay</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;margin-bottom:20px;">
+        <div class="card">
+          <h3 style="font-size:16px;font-weight:800;margin-bottom:14px;">Nhập điểm thi Nghe &amp; Đọc (Thang 0 – 800)</h3>
+
+          <div style="margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <label style="font-size:13.5px;font-weight:800;">🎧 Điểm Nghe hiểu (Listening)</label>
+              <input id="calc-listen-num" type="number" min="0" max="800" value="${st.calcListen}" oninput="App.updateCalcScore('listen', this.value)" class="input-field" style="width:96px;padding:6px 10px;text-align:center;font-weight:800;" />
+            </div>
+            <input id="calc-listen-range" type="range" min="0" max="800" step="5" value="${st.calcListen}" oninput="App.updateCalcScore('listen', this.value)" style="width:100%;accent-color:var(--primary);" />
+          </div>
+
+          <div style="margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <label style="font-size:13.5px;font-weight:800;">📖 Điểm Đọc hiểu (Reading)</label>
+              <input id="calc-read-num" type="number" min="0" max="800" value="${st.calcRead}" oninput="App.updateCalcScore('read', this.value)" class="input-field" style="width:96px;padding:6px 10px;text-align:center;font-weight:800;" />
+            </div>
+            <input id="calc-read-range" type="range" min="0" max="800" step="5" value="${st.calcRead}" oninput="App.updateCalcScore('read', this.value)" style="width:100%;accent-color:var(--ocean);" />
+          </div>
+
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:12px;color:var(--text-muted);font-weight:700;align-self:center;">Mức mẫu:</span>
+            <button onclick="App.setCalcPreset(350,360)" class="btn btn-sm btn-outline">A1 (710)</button>
+            <button onclick="App.setCalcPreset(440,450)" class="btn btn-sm btn-outline">A2 (890)</button>
+            <button onclick="App.setCalcPreset(485,495)" class="btn btn-sm btn-outline">B1 (980)</button>
+            <button onclick="App.setCalcPreset(560,570)" class="btn btn-sm btn-outline">B2 (1130)</button>
+            <button onclick="App.setCalcPreset(610,610)" class="btn btn-sm btn-outline">C1 (1220)</button>
+          </div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;justify-content:center;">
+          <div id="calc-result-panel">${buildCalcResultHTML()}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:16px;font-weight:800;margin-bottom:12px;">📋 Bảng Chuẩn Điểm Đậu Chứng Chỉ TOCFL Chính Thức (SC-TOP)</h3>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Cấp độ chứng chỉ</th>
+                <th>Nhóm Band</th>
+                <th>Nghe tối thiểu</th>
+                <th>Đọc tối thiểu</th>
+                <th>Tổng điểm đậu</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${DB.TOCFL_LEVELS.map(
+                (lv) => `
+                <tr>
+                  <td><strong style="color:${esc(lv.color)};">${esc(lv.level)}</strong></td>
+                  <td><span class="tag">${esc(lv.band)}</span></td>
+                  <td>${lv.minListen > 0 ? lv.minListen : "Không yêu cầu sàn"}</td>
+                  <td>${lv.minRead > 0 ? lv.minRead : "Không yêu cầu sàn"}</td>
+                  <td><strong>≥ ${lv.minTotal}</strong></td>
+                </tr>
+              `
+              ).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function updateCalcScore(which, rawVal) {
+    const v = Math.max(0, Math.min(800, Number(rawVal) || 0));
+    if (which === "listen") {
+      st.calcListen = v;
+      const n = el("calc-listen-num");
+      const r = el("calc-listen-range");
+      if (n && Number(n.value) !== v) n.value = v;
+      if (r && Number(r.value) !== v) r.value = v;
     } else {
-      const grammars = Store.getGrammar();
-      const gWrap = el("grammar-list-container");
-      if (gWrap) {
-        gWrap.innerHTML = grammars
-          .map(
-            (g) => `
-          <div class="card-compact" style="display:flex;flex-direction:column;gap:8px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <span class="tag tag-primary">Bài ${g.lesson} • Phần ${g.part}</span>
-              <button onclick="VoiceService.speak('${g.exZh}')" class="btn btn-sm btn-outline">🔊 Nghe câu mẫu</button>
-            </div>
-            <h3 style="font-size:16px;font-weight:800;">${g.title}</h3>
-            <div style="padding:8px 12px;border-radius:8px;background:var(--primary-soft);color:var(--primary-text);font-weight:700;font-size:13px;">
-              📐 Công thức: ${g.formula}
-            </div>
-            <p style="font-size:13px;color:var(--text-secondary);">${g.note}</p>
-            <div style="padding-top:6px;border-top:1px solid var(--border);font-size:14px;">
-              <div class="hanzi" style="font-weight:800;font-size:17px;">${g.exZh}</div>
-              <div style="font-size:13px;color:var(--text-secondary);">${g.exVi}</div>
-            </div>
-          </div>`
-          )
-          .join("");
+      st.calcRead = v;
+      const n = el("calc-read-num");
+      const r = el("calc-read-range");
+      if (n && Number(n.value) !== v) n.value = v;
+      if (r && Number(r.value) !== v) r.value = v;
+    }
+    const panel = el("calc-result-panel");
+    if (panel) panel.innerHTML = buildCalcResultHTML();
+  }
+
+  function setCalcPreset(l, r) {
+    st.calcListen = l;
+    st.calcRead = r;
+    renderCurrentView();
+  }
+
+  // ==========================================================================
+  // VIEW 6: DICTIONARY, PERSONAL NOTEBOOKS & LIFE TOPICS
+  // ==========================================================================
+  function buildWordCardRow(w) {
+    const saved = Store.isWordSavedAnywhere(w.id);
+    return `
+      <div class="card-compact" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
+            <span class="hanzi" style="font-size:24px;font-weight:900;">${esc(fmt(w.hz))}</span>
+            <span style="font-size:14.5px;font-weight:800;color:var(--primary);">${esc(w.py)}</span>
+            ${w.hv ? `<span class="tag">[${esc(w.hv)}]</span>` : ""}
+            <span class="tag tag-ocean">${esc(w.tocfl || "A1")}</span>
+            <span style="font-size:12px;color:var(--text-muted);font-weight:700;">${esc(w.bookTitle)} • Bài ${w.lessonNum}</span>
+          </div>
+          <div style="font-size:14px;font-weight:700;margin-top:3px;">${esc(w.vi)}</div>
+          ${w.exZh ? `<div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;"><span class="hanzi">${esc(fmt(w.exZh))}</span> — ${esc(w.exVi)}</div>` : ""}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button onclick="VoiceService.speak('${escJs(w.hz)}')" class="btn btn-sm btn-outline" title="Nghe phát âm">🔊</button>
+          <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="btn btn-sm btn-subtle">📖 3 VD</button>
+          <button onclick="App.openNotebookModal('${escJs(w.id)}')" class="btn btn-sm ${saved ? "btn-jade" : "btn-outline"}">${saved ? "★ Đã lưu" : "☆ Sổ tay"}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function filterDictWords() {
+    const raw = (st.dictQuery || "").trim();
+    if (!raw) return DB.ALL_WORDS;
+    const qNorm = stripToneSearch(raw);
+    const qTc = DB.toTraditional(raw);
+    return DB.ALL_WORDS.filter((w) => {
+      return (
+        w.hz.includes(raw) ||
+        w.hz.includes(qTc) ||
+        DB.toSimplified(w.hz).includes(raw) ||
+        stripToneSearch(w.py).includes(qNorm) ||
+        stripToneSearch(w.vi).includes(qNorm) ||
+        stripToneSearch(w.hv || "").includes(qNorm)
+      );
+    });
+  }
+
+  function buildDictBodyHTML() {
+    if (st.dictTab === "search") {
+      const list = filterDictWords();
+      const shown = list.slice(0, st.dictLimit);
+      return `
+        <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">
+          Tìm thấy <strong>${list.length}</strong> từ vựng Phồn thể trong toàn bộ 6 giáo trình.
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${shown.map(buildWordCardRow).join("") || `<div class="card-compact" style="color:var(--text-muted);">Không tìm thấy từ khớp với "${esc(st.dictQuery)}". Thử tra bằng chữ Hán, Pinyin không dấu hoặc nghĩa tiếng Việt!</div>`}
+        </div>
+        ${
+          list.length > st.dictLimit
+            ? `<div style="text-align:center;margin-top:14px;">
+                <button onclick="App.loadMoreDict()" class="btn btn-outline">Xem thêm từ vựng (${list.length - st.dictLimit} từ còn lại)</button>
+              </div>`
+            : ""
+        }
+      `;
+    }
+
+    if (st.dictTab === "notebooks") {
+      return `
+        <div class="card" style="margin-bottom:14px;padding:16px 18px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="dict-new-nb-input" type="text" class="input-field" style="flex:1;min-width:220px;" placeholder="Tạo sổ tay mới (VD: Từ vựng đi chợ đêm, Ôn thi TOCFL B1)..." onkeydown="if(event.key==='Enter') App.createNotebookFromPage()" />
+            <button onclick="App.createNotebookFromPage()" class="btn btn-primary">+ Tạo sổ tay</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          ${Store.state.notebooks
+            .map((nb) => {
+              const words = nb.wordIds.map((id) => DB.WORD_BY_ID[id]).filter(Boolean);
+              return `
+                <div class="card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                    <div>
+                      <h3 style="font-size:16.5px;font-weight:800;">📒 ${esc(nb.name)}</h3>
+                      <div style="font-size:12.5px;color:var(--text-muted);">${words.length} từ vựng đã lưu</div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button onclick="App.studyNotebook('${escJs(nb.id)}','flashcard')" ${!words.length ? "disabled" : ""} class="btn btn-sm btn-primary">🗂️ Ôn Flashcard</button>
+                      <button onclick="App.studyNotebook('${escJs(nb.id)}','quiz')" ${words.length < 4 ? "disabled" : ""} class="btn btn-sm btn-outline">🀄 Ghép thẻ</button>
+                      ${
+                        Store.state.notebooks.length > 1
+                          ? `<button onclick="App.deleteNotebookById('${escJs(nb.id)}')" class="btn btn-sm btn-subtle">🗑 Xóa</button>`
+                          : ""
+                      }
+                    </div>
+                  </div>
+                  ${
+                    words.length
+                      ? `<div style="display:flex;flex-direction:column;gap:8px;">${words.map(buildWordCardRow).join("")}</div>`
+                      : `<div style="font-size:13px;color:var(--text-muted);">Sổ tay đang trống — hãy bấm nút <strong>☆ Sổ tay</strong> ở bất kỳ từ vựng nào để lưu vào đây!</div>`
+                  }
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
+    if (st.dictTab === "tocfl") {
+      const list = DB.ALL_WORDS.filter((w) => (w.tocfl || "A1") === st.dictTocfl);
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div class="segmented">
+            ${["A1", "A2", "B1"]
+              .map(
+                (lv) =>
+                  `<button onclick="App.setDictTocfl('${lv}')" class="seg-btn ${st.dictTocfl === lv ? "active" : ""}">TOCFL ${lv} (${DB.ALL_WORDS.filter((w) => (w.tocfl || "A1") === lv).length})</button>`
+              )
+              .join("")}
+          </div>
+          <button onclick="App.studyTocflLevel('${escJs(st.dictTocfl)}')" class="btn btn-sm btn-primary">🗂️ Luyện Flashcard cấp ${esc(st.dictTocfl)}</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${list.slice(0, st.dictLimit).map(buildWordCardRow).join("")}
+        </div>
+        ${
+          list.length > st.dictLimit
+            ? `<div style="text-align:center;margin-top:14px;"><button onclick="App.loadMoreDict()" class="btn btn-outline">Xem thêm (${list.length - st.dictLimit} từ)</button></div>`
+            : ""
+        }
+      `;
+    }
+
+    // Life topics tab
+    const activeTopic = DB.LIFE_TOPICS.find((t) => t.id === st.dictTopicId) || DB.LIFE_TOPICS[0];
+    const topicWords = DB.getTopicWords(activeTopic.id);
+    return `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-bottom:16px;">
+        ${DB.LIFE_TOPICS.map((t) => {
+          const cnt = DB.getTopicWords(t.id).length;
+          const active = t.id === activeTopic.id;
+          return `
+            <button onclick="App.setDictTopic('${escJs(t.id)}')" class="card-compact" style="text-align:left;${active ? "border-color:var(--primary);background:var(--primary-soft);" : ""}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:22px;">${t.icon}</span>
+                <span class="tag ${active ? "tag-primary" : ""}">${cnt} từ</span>
+              </div>
+              <div style="font-size:14px;font-weight:800;margin-top:6px;">${esc(t.name)}</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">${esc(t.desc)}</div>
+            </button>
+          `;
+        }).join("")}
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div>
+            <h3 style="font-size:16.5px;font-weight:800;">${activeTopic.icon} ${esc(activeTopic.name)} (${topicWords.length} từ)</h3>
+            <p style="font-size:13px;color:var(--text-secondary);">${esc(activeTopic.desc)}</p>
+          </div>
+          <button onclick="App.studyLifeTopic('${escJs(activeTopic.id)}')" class="btn btn-sm btn-primary">🗂️ Ôn Flashcard chủ đề này</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${topicWords.map(buildWordCardRow).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDictionary(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>📖 Từ Điển Tiếng Trung Phồn Thể &amp; Sổ Tay Cá Nhân</h1>
+          <p>Tra nhanh toàn bộ ${DB.ALL_WORDS.length} từ vựng chuẩn Đài Loan theo chữ Phồn/Giản thể, Pinyin, âm Hán Việt hoặc nghĩa tiếng Việt.</p>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <div class="segmented">
+          ${[
+            ["search", "🔍 Tra cứu toàn bộ"],
+            ["notebooks", `📒 Sổ tay cá nhân (${Store.state.notebooks.length})`],
+            ["tocfl", "🏷️ Theo cấp TOCFL"],
+            ["topics", "🇹🇼 Chủ đề đời sống Đài Loan"]
+          ]
+            .map(
+              ([id, lbl]) =>
+                `<button onclick="App.setDictTab('${id}')" class="seg-btn ${st.dictTab === id ? "active" : ""}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+
+      ${
+        st.dictTab === "search"
+          ? `<div style="margin-bottom:14px;">
+              <input id="dict-search-input" type="text" value="${esc(st.dictQuery)}" oninput="App.onDictSearch(this.value)" class="input-field" placeholder="🔍 Gõ chữ Phồn thể (VD: 珍珠奶茶), Pinyin (zhenzhu), Hán Việt hoặc nghĩa Việt..." />
+            </div>`
+          : ""
       }
+
+      <div id="dict-results-body">${buildDictBodyHTML()}</div>
+    `;
+  }
+
+  function setDictTab(tab) {
+    st.dictTab = tab;
+    st.dictLimit = 48;
+    renderCurrentView();
+  }
+
+  function onDictSearch(val) {
+    st.dictQuery = val || "";
+    st.dictLimit = 48;
+    const body = el("dict-results-body");
+    if (body) body.innerHTML = buildDictBodyHTML();
+  }
+
+  function loadMoreDict() {
+    st.dictLimit += 48;
+    const body = el("dict-results-body");
+    if (body) body.innerHTML = buildDictBodyHTML();
+  }
+
+  function setDictTocfl(lv) {
+    st.dictTocfl = lv;
+    st.dictLimit = 48;
+    renderCurrentView();
+  }
+
+  function setDictTopic(topicId) {
+    st.dictTopicId = topicId;
+    renderCurrentView();
+  }
+
+  function createNotebookFromPage() {
+    const inp = el("dict-new-nb-input");
+    if (!inp) return;
+    if (Store.createNotebook(inp.value)) {
+      Voice.playEffect("win");
+      renderCurrentView();
     }
+  }
+
+  function deleteNotebookById(nbId) {
+    Store.deleteNotebook(nbId);
+    renderCurrentView();
+  }
+
+  function studyNotebook(nbId, tab) {
+    const nb = Store.state.notebooks.find((n) => n.id === nbId);
+    if (!nb) return;
+    const words = nb.wordIds.map((id) => DB.WORD_BY_ID[id]).filter(Boolean);
+    launchCustomDeckPractice(words, `Sổ tay: ${nb.name}`, tab);
+  }
+
+  function studyTocflLevel(lv) {
+    const words = shuffle(DB.ALL_WORDS.filter((w) => (w.tocfl || "A1") === lv)).slice(0, 25);
+    launchCustomDeckPractice(words, `Từ vựng TOCFL ${lv}`, "flashcard");
+  }
+
+  function studyLifeTopic(topicId) {
+    const topic = DB.LIFE_TOPICS.find((t) => t.id === topicId);
+    const words = DB.getTopicWords(topicId);
+    if (topic && words.length) launchCustomDeckPractice(words, `Chủ đề: ${topic.name}`, "flashcard");
   }
 
   // ==========================================================================
-  // STEP 1B: Interactive 米字格 (MiZiGe) Traditional Hanzi Writing Pad
+  // VIEW 7: GRAMMAR LIBRARY (101 PATTERNS BY TOP / TOCFL / BOOK / SAVED)
   // ==========================================================================
-  function renderWritingPad(item) {
-    const chars = Array.from(item.hz || "");
-    if (ui.writeCharIdx >= chars.length) ui.writeCharIdx = 0;
-    const targetChar = chars[ui.writeCharIdx] || chars[0];
-    const py = DB.CHAR_PINYIN_MAP[targetChar] || item.py;
-    const radicalNote =
-      DB.CHAR_RADICAL_NOTES[targetChar] ||
-      `Chữ 『${targetChar}』 trong từ 『${item.hz}』 (${item.vi}). Quy tắc bút thuận: ngang trước sổ sau, trên trước dưới sau, trái trước phải sau.`;
-
-    if (el("wp-word-title")) {
-      el("wp-word-title").textContent = `${item.hz} (${item.py}) — ${item.vi} [${item.hv || ""}]`;
-    }
-    if (el("wp-char-tabs")) {
-      el("wp-char-tabs").innerHTML = chars
-        .map(
-          (c, idx) => `
-        <button onclick="App.selectWritingChar(${idx})" class="btn btn-sm ${
-            idx === ui.writeCharIdx ? "btn-primary" : "btn-outline"
-          } hanzi" style="font-size:18px;font-weight:900;">
-          ${c}
-        </button>`
-        )
-        .join("");
-    }
-    if (el("wp-char-note")) {
-      el("wp-char-note").textContent = `✍️ Đang luyện viết chữ 『${targetChar}』 (${py}): ${radicalNote}`;
-    }
-    if (el("wp-feedback")) {
-      el("wp-feedback").textContent = "Dùng chuột hoặc ngón tay viết theo nét chữ mờ trong ô Mễ Tự Cách.";
-    }
-    ui.writeStrokeCount = 0;
-    initWritingCanvasEvents();
-    drawWritingCanvasBase();
+  function filterGrammarList() {
+    const q = stripToneSearch((st.gramQuery || "").trim());
+    return DB.ALL_GRAMMAR.filter((g) => {
+      if (st.gramTab === "saved" && !Store.state.savedGrammarIds.includes(g.id)) return false;
+      if (st.gramTab === "tocfl" && st.gramTocfl !== "all" && g.tocfl !== st.gramTocfl) return false;
+      if (st.gramTab === "book" && st.gramBook !== "all" && g.bookId !== st.gramBook) return false;
+      if (!q) return true;
+      return (
+        g.title.toLowerCase().includes(q) ||
+        stripToneSearch(g.title).includes(q) ||
+        g.formula.toLowerCase().includes(q) ||
+        stripToneSearch(g.note).includes(q)
+      );
+    });
   }
 
-  function selectWritingChar(idx) {
+  function buildGrammarListHTML() {
+    const list = filterGrammarList();
+    if (!list.length) {
+      return `<div class="card" style="color:var(--text-muted);text-align:center;padding:28px;">
+        ${st.gramTab === "saved" ? "Bạn chưa lưu điểm ngữ pháp nào. Hãy bấm <strong>☆ Lưu Flashcard</strong> trên các cấu trúc bạn muốn ôn kỹ!" : "Không tìm thấy điểm ngữ pháp phù hợp."}
+      </div>`;
+    }
+    return `
+      <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">Hiển thị <strong>${list.length}</strong> cấu trúc ngữ pháp</div>
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        ${list
+          .map((g) => {
+            const isSaved = Store.state.savedGrammarIds.includes(g.id);
+            return `
+              <div class="card" style="padding:18px 20px;">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+                  <div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
+                      <span class="tag tag-ocean">TOCFL ${esc(g.tocfl)}</span>
+                      <span class="tag">${esc(g.bookTitle)} • Bài ${g.lessonNum}</span>
+                    </div>
+                    <h3 style="font-size:16.5px;font-weight:800;">${esc(g.title)}</h3>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button onclick="App.toggleSaveGrammar('${escJs(g.id)}')" class="btn btn-sm ${isSaved ? "btn-jade" : "btn-outline"}">
+                      ${isSaved ? "★ Đã lưu" : "☆ Lưu ôn tập"}
+                    </button>
+                    <button onclick="App.openBookLesson('${escJs(g.bookId)}', ${g.lessonNum}, 'dialogue')" class="btn btn-sm btn-subtle">Vào bài học ➔</button>
+                  </div>
+                </div>
+
+                <div class="card-compact hanzi" style="background:var(--primary-soft);border-color:color-mix(in srgb, var(--primary) 26%, var(--border));color:var(--primary-text);font-size:15px;font-weight:800;margin-bottom:8px;">
+                  📐 ${esc(fmt(g.formula))}
+                </div>
+
+                <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:10px;">${esc(g.note)}</p>
+
+                <div style="display:flex;flex-direction:column;gap:6px;">
+                  ${g.examples
+                    .map(
+                      (ex) => `
+                      <div class="card-compact" style="background:var(--bg-subtle);padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                        <div>
+                          <div class="hanzi" style="font-size:15.5px;font-weight:700;">${esc(fmt(ex.zh))}</div>
+                          <div style="font-size:12.5px;color:var(--primary);font-weight:600;">${esc(ex.py)}</div>
+                          <div style="font-size:12.5px;color:var(--text-secondary);">${esc(ex.vi)}</div>
+                        </div>
+                        <button onclick="VoiceService.speak('${escJs(ex.zh)}')" class="btn btn-sm btn-outline">🔊</button>
+                      </div>
+                    `
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  function renderGrammar(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1>📐 Kho Ngữ Pháp Tiếng Trung Phồn Thể (${DB.ALL_GRAMMAR.length} Cấu Trúc)</h1>
+          <p>Hệ thống hóa toàn bộ cấu trúc trọng điểm của 6 bộ giáo trình Đài Loan, lọc nhanh theo cấp TOCFL hoặc sách giáo khoa.</p>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+        <div class="segmented">
+          ${[
+            ["top", "⭐ Tất cả / Hay dùng"],
+            ["tocfl", "🏷️ Theo cấp TOCFL"],
+            ["book", "📚 Theo giáo trình"],
+            ["saved", `★ Đã lưu (${Store.state.savedGrammarIds.length})`]
+          ]
+            .map(
+              ([id, lbl]) =>
+                `<button onclick="App.setGramTab('${id}')" class="seg-btn ${st.gramTab === id ? "active" : ""}">${lbl}</button>`
+            )
+            .join("")}
+        </div>
+
+        ${
+          st.gramTab === "tocfl"
+            ? `<div class="segmented">
+                ${["all", "A1", "A2", "B1"]
+                  .map(
+                    (lv) =>
+                      `<button onclick="App.setGramFilter('tocfl','${lv}')" class="seg-btn ${st.gramTocfl === lv ? "active" : ""}">${lv === "all" ? "Tất cả" : "TOCFL " + lv}</button>`
+                  )
+                  .join("")}
+              </div>`
+            : st.gramTab === "book"
+            ? `<select class="select-pill" onchange="App.setGramFilter('book', this.value)">
+                <option value="all" ${st.gramBook === "all" ? "selected" : ""}>Tất cả 6 giáo trình</option>
+                ${DB.TEXTBOOKS.map((b) => `<option value="${esc(b.id)}" ${st.gramBook === b.id ? "selected" : ""}>${esc(b.title)}</option>`).join("")}
+              </select>`
+            : ""
+        }
+      </div>
+
+      <div style="margin-bottom:14px;">
+        <input type="text" value="${esc(st.gramQuery)}" oninput="App.onGramSearch(this.value)" class="input-field" placeholder="🔍 Tìm cấu trúc ngữ pháp (VD: 把, 嗎, 還是, 越來越, 雖然...但是)..." />
+      </div>
+
+      <div id="gram-results-body">${buildGrammarListHTML()}</div>
+    `;
+  }
+
+  function setGramTab(tab) { st.gramTab = tab; renderCurrentView(); }
+  function setGramFilter(kind, val) {
+    if (kind === "tocfl") st.gramTocfl = val;
+    else st.gramBook = val;
+    renderCurrentView();
+  }
+  function onGramSearch(val) {
+    st.gramQuery = val || "";
+    const body = el("gram-results-body");
+    if (body) body.innerHTML = buildGrammarListHTML();
+  }
+  function toggleSaveGrammar(gId) {
+    Store.toggleSavedGrammar(gId);
     Voice.playEffect("pop");
-    ui.writeCharIdx = idx;
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (item) {
-      const ch = Array.from(item.hz)[idx];
-      if (ch) Voice.speak(ch);
-      renderWritingPad(item);
+    renderCurrentView();
+  }
+
+  // ==========================================================================
+  // VIEW 8: TOP 50 CHINESE RADICALS (LEARN + MIZIGE WRITING + 10-Q QUIZ)
+  // ==========================================================================
+  function renderRadicals(main) {
+    const masteredCount = Store.state.masteredRadicals.length;
+    const pct = Math.round((masteredCount / DB.RADICALS_50.length) * 100);
+    const sel = DB.RADICALS_50.find((r) => r.id === st.radSelectedId) || DB.RADICALS_50[0];
+
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1><span class="hanzi">部</span> 50 Bộ Thủ Hán Tự Phồn Thể Thông Dụng Nhất</h1>
+          <p>Nắm vững 50 bộ thủ cốt lõi giúp bạn đoán nghĩa và nhớ mặt hơn 80% chữ Hán Phồn thể thông dụng ở Đài Loan.</p>
+        </div>
+        <div class="segmented">
+          <button onclick="App.setRadTab('learn')" class="seg-btn ${st.radTab === "learn" ? "active" : ""}">📖 Học 50 bộ thủ</button>
+          <button onclick="App.setRadTab('write')" class="seg-btn ${st.radTab === "write" ? "active" : ""}">✍️ Luyện viết 米字格</button>
+          <button onclick="App.setRadTab('quiz')" class="seg-btn ${st.radTab === "quiz" ? "active" : ""}">🎯 Trắc nghiệm 10 câu</button>
+        </div>
+      </div>
+
+      <div class="card-compact" style="margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;margin-bottom:6px;">
+          <span>Tiến độ chinh phục 50 Bộ thủ</span>
+          <span style="color:var(--jade);">${masteredCount} / ${DB.RADICALS_50.length} bộ đã thuộc (${pct}%)</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+      </div>
+
+      ${st.radTab === "learn" ? buildRadicalsLearnHTML(sel) : st.radTab === "write" ? buildRadicalsWriteHTML(sel) : buildRadicalsQuizHTML()}
+    `;
+
+    if (st.radTab === "write") {
+      setTimeout(initRadWriteCanvas, 0);
     }
   }
 
-  function toggleWritingGuide() {
-    Voice.playEffect("pop");
-    ui.writeShowGuide = !ui.writeShowGuide;
-    if (el("wp-guide-btn")) {
-      el("wp-guide-btn").textContent = ui.writeShowGuide ? "👁️ Ẩn chữ mẫu" : "👁️ Hiện chữ mẫu";
-    }
-    drawWritingCanvasBase();
+  function buildRadicalsLearnHTML(sel) {
+    const isMastered = Store.state.masteredRadicals.includes(sel.id);
+    const q = stripToneSearch((st.radQuery || "").trim());
+    const list = DB.RADICALS_50.filter(
+      (r) =>
+        !q ||
+        r.char.includes(st.radQuery) ||
+        r.variants.includes(st.radQuery) ||
+        stripToneSearch(r.hv).includes(q) ||
+        stripToneSearch(r.vi).includes(q) ||
+        stripToneSearch(r.py).includes(q)
+    );
+
+    return `
+      <!-- Selected Radical Detail Card -->
+      <div class="card" style="margin-bottom:16px;">
+        <div style="display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap;">
+          <div style="width:92px;height:92px;border-radius:16px;background:var(--primary-soft);border:2px solid var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+            <span class="hanzi" style="font-size:52px;font-weight:900;color:var(--primary);line-height:1;">${esc(sel.char)}</span>
+          </div>
+          <div style="flex:1;min-width:240px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+              <span class="tag tag-primary">#${sel.rank} • ${sel.strokes} nét</span>
+              <span class="tag tag-ocean">Biến thể: <span class="hanzi">${esc(sel.variants)}</span></span>
+              <span class="tag">${esc(sel.freqNote)}</span>
+            </div>
+            <h2 style="font-size:20px;font-weight:900;">Bộ ${esc(sel.hv)} (${esc(sel.py)}) — ${esc(sel.vi)}</h2>
+            <p style="font-size:13.5px;color:var(--text-secondary);margin-top:4px;">💡 ${esc(sel.tip)}</p>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;">
+              <span style="font-size:12.5px;font-weight:800;color:var(--text-muted);">Chữ tiêu biểu:</span>
+              ${sel.examples
+                .map(
+                  (ex) =>
+                    `<button onclick="App.openExamplesModal('${escJs(ex)}')" class="pill-btn hanzi" style="font-size:16px;font-weight:800;">${esc(ex)}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:7px;">
+            <button onclick="App.toggleMasteredRadical('${escJs(sel.id)}')" class="btn ${isMastered ? "btn-jade" : "btn-primary"}">
+              ${isMastered ? "✅ Đã thuộc bộ này" : "✓ Đánh dấu đã thuộc"}
+            </button>
+            <button onclick="App.practiceWriteRadical('${escJs(sel.id)}')" class="btn btn-outline">✍️ Tập viết 米字格</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <input type="text" value="${esc(st.radQuery)}" oninput="App.onRadSearch(this.value)" class="input-field" placeholder="🔍 Lọc nhanh bộ thủ (VD: thủy, ngôn, tâm, 氵, 言)..." />
+      </div>
+
+      <div id="rad-grid-wrap" class="radical-grid">
+        ${list
+          .map((r) => {
+            const m = Store.state.masteredRadicals.includes(r.id);
+            const active = r.id === sel.id;
+            return `
+              <button onclick="App.selectRadical('${escJs(r.id)}')" class="radical-tile ${m ? "is-mastered" : ""}" style="${active ? "border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft);" : ""}">
+                <span style="font-size:10.5px;font-weight:800;color:var(--text-muted);">#${r.rank} • ${r.strokes} nét</span>
+                <span class="hanzi" style="font-size:32px;font-weight:900;line-height:1.15;">${esc(r.char)}</span>
+                <span style="font-size:12px;font-weight:800;color:var(--primary);">${esc(r.hv)}</span>
+                <span style="font-size:11.5px;color:var(--text-secondary);line-height:1.25;">${esc(r.vi.split(",")[0])}</span>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
   }
 
-  function clearWritingCanvas() {
-    Voice.playEffect("pop");
-    ui.writeStrokeCount = 0;
-    drawWritingCanvasBase();
-    if (el("wp-feedback")) {
-      el("wp-feedback").textContent = "Đã xóa bảng — mời bạn viết lại từng nét.";
-    }
+  function buildRadicalsWriteHTML(sel) {
+    const idx = DB.RADICALS_50.findIndex((r) => r.id === sel.id);
+    return `
+      <div class="card" style="text-align:center;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <button onclick="App.stepRadical(-1)" class="btn btn-sm btn-outline">⬅ Bộ trước</button>
+          <div>
+            <span class="tag tag-primary">#${sel.rank}/50 • ${sel.strokes} nét</span>
+            <strong style="margin-left:6px;font-size:16px;">Bộ ${esc(sel.hv)} (${esc(sel.py)}) — ${esc(sel.vi)}</strong>
+          </div>
+          <button onclick="App.stepRadical(1)" class="btn btn-sm btn-outline">Bộ tiếp ➔</button>
+        </div>
+
+        <div class="mizige-canvas-wrap" style="margin-bottom:14px;">
+          <canvas id="rad-canvas" class="mizige-canvas" width="240" height="240"></canvas>
+        </div>
+
+        <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button onclick="App.toggleRadGuide()" class="btn btn-sm btn-outline">${st.radWriteGuide ? "🙈 Ẩn chữ mẫu mờ" : "👁️ Hiện chữ mẫu mờ"}</button>
+          <button onclick="App.clearRadCanvas()" class="btn btn-sm btn-outline">🧹 Xóa nét</button>
+          <button onclick="App.gradeRadCanvas()" class="btn btn-sm btn-jade">✓ Chấm &amp; Đánh dấu thuộc</button>
+        </div>
+        <div id="rad-write-fb" style="font-size:13.5px;font-weight:700;color:var(--text-secondary);">
+          Dùng chuột hoặc ngón tay tô theo bộ <strong class="hanzi">${esc(sel.char)}</strong> trên ô Mễ Tự Cách.
+        </div>
+      </div>
+    `;
   }
 
-  function drawWritingCanvasBase() {
-    const canvas = el("wp-canvas");
+  function drawRadCanvasBase() {
+    const canvas = el("rad-canvas");
     if (!canvas || !canvas.getContext) return;
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const h = canvas.height;
     ctx.clearRect(0, 0, w, h);
-
-    // Draw MiZiGe (米字格) guide lines
     ctx.save();
-    ctx.strokeStyle = "rgba(210, 75, 55, 0.25)";
+    ctx.strokeStyle = "rgba(200, 62, 43, 0.25)";
     ctx.lineWidth = 1;
     ctx.setLineDash([5, 5]);
     ctx.beginPath();
-    ctx.moveTo(w / 2, 0);
-    ctx.lineTo(w / 2, h);
-    ctx.moveTo(0, h / 2);
-    ctx.lineTo(w, h / 2);
-    ctx.moveTo(0, 0);
-    ctx.lineTo(w, h);
-    ctx.moveTo(w, 0);
-    ctx.lineTo(0, h);
+    ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+    ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+    ctx.moveTo(0, 0); ctx.lineTo(w, h);
+    ctx.moveTo(w, 0); ctx.lineTo(0, h);
     ctx.stroke();
     ctx.restore();
 
-    // Draw watermark Traditional character guide if enabled
-    if (ui.writeShowGuide) {
-      const item = Store.getVocab()[ui.vocabIdx];
-      const chars = Array.from(item ? item.hz : "請");
-      const ch = chars[ui.writeCharIdx] || chars[0];
+    if (st.radWriteGuide) {
+      const sel = DB.RADICALS_50.find((r) => r.id === st.radSelectedId) || DB.RADICALS_50[0];
       ctx.save();
-      ctx.font = `900 168px "Noto Sans TC", "PingFang TC", sans-serif`;
+      ctx.font = `900 162px "Noto Sans TC", "PingFang TC", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(160, 165, 175, 0.26)";
-      ctx.fillText(ch, w / 2, h / 2 + 6);
+      ctx.fillStyle = "rgba(155, 160, 170, 0.26)";
+      ctx.fillText(sel.char, w / 2, h / 2 + 6);
       ctx.restore();
     }
   }
 
-  function initWritingCanvasEvents() {
-    const canvas = el("wp-canvas");
-    if (!canvas || canvas.dataset.bound === "1") return;
+  function initRadWriteCanvas() {
+    const canvas = el("rad-canvas");
+    if (!canvas) return;
+    st.radWriteStrokes = 0;
+    drawRadCanvasBase();
+    if (canvas.dataset.bound === "1") return;
     canvas.dataset.bound = "1";
 
-    function getPos(e) {
+    function pos(e) {
       const rect = canvas.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      return {
-        x: ((clientX - rect.left) / rect.width) * canvas.width,
-        y: ((clientY - rect.top) / rect.height) * canvas.height
-      };
+      const cx = e.touches ? e.touches[0].clientX : e.clientX;
+      const cy = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: ((cx - rect.left) / rect.width) * canvas.width, y: ((cy - rect.top) / rect.height) * canvas.height };
     }
-
-    function startDraw(e) {
+    function start(e) {
       e.preventDefault();
-      ui.writeIsDrawing = true;
-      ui.writeStrokeCount++;
-      ui.writeLastPt = getPos(e);
+      st.radWriteDrawing = true;
+      st.radWriteStrokes++;
+      st.radWriteLastPt = pos(e);
     }
-
-    function moveDraw(e) {
-      if (!ui.writeIsDrawing) return;
+    function move(e) {
+      if (!st.radWriteDrawing) return;
       e.preventDefault();
-      const pt = getPos(e);
+      const p = pos(e);
       const ctx = canvas.getContext("2d");
       ctx.save();
-      ctx.strokeStyle = "#d13b28";
-      ctx.lineWidth = 12;
+      ctx.strokeStyle = "#c83e2b";
+      ctx.lineWidth = 11;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.beginPath();
-      ctx.moveTo(ui.writeLastPt.x, ui.writeLastPt.y);
-      ctx.lineTo(pt.x, pt.y);
+      ctx.moveTo(st.radWriteLastPt.x, st.radWriteLastPt.y);
+      ctx.lineTo(p.x, p.y);
       ctx.stroke();
       ctx.restore();
-      ui.writeLastPt = pt;
+      st.radWriteLastPt = p;
     }
-
-    function endDraw() {
-      if (!ui.writeIsDrawing) return;
-      ui.writeIsDrawing = false;
-      if (el("wp-feedback")) {
-        el("wp-feedback").textContent = `Đã viết ${ui.writeStrokeCount} nét — bấm "Chấm nét chữ" để kiểm tra độ khớp.`;
-      }
+    function end() {
+      st.radWriteDrawing = false;
     }
-
-    canvas.addEventListener("mousedown", startDraw);
-    canvas.addEventListener("mousemove", moveDraw);
-    window.addEventListener("mouseup", endDraw);
-    canvas.addEventListener("touchstart", startDraw, { passive: false });
-    canvas.addEventListener("touchmove", moveDraw, { passive: false });
-    canvas.addEventListener("touchend", endDraw);
+    canvas.addEventListener("mousedown", start);
+    canvas.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", end);
+    canvas.addEventListener("touchstart", start, { passive: false });
+    canvas.addEventListener("touchmove", move, { passive: false });
+    canvas.addEventListener("touchend", end);
   }
 
-  function gradeWritingCanvas() {
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (!item) return;
-    const chars = Array.from(item.hz);
-    const ch = chars[ui.writeCharIdx] || chars[0];
-    if (ui.writeStrokeCount < 2) {
+  function startRadQuiz() {
+    const picked = shuffle(DB.RADICALS_50).slice(0, 10);
+    const items = picked.map((r) => {
+      const wrongs = shuffle(DB.RADICALS_50.filter((x) => x.id !== r.id)).slice(0, 3);
+      const opts = shuffle([r, ...wrongs]);
+      return { target: r, opts, chosenId: null };
+    });
+    st.radQuiz = { idx: 0, score: 0, items, done: false };
+  }
+
+  function buildRadicalsQuizHTML() {
+    if (!st.radQuiz) startRadQuiz();
+    const qz = st.radQuiz;
+    if (qz.done) {
+      return `
+        <div class="card" style="text-align:center;padding:30px;">
+          <div style="font-size:44px;margin-bottom:8px;">🏆</div>
+          <h2 style="font-size:22px;font-weight:900;">Hoàn thành Trắc nghiệm Bộ thủ!</h2>
+          <div style="font-size:32px;font-weight:900;color:var(--jade);margin:8px 0;">${qz.score} / ${qz.items.length} câu đúng</div>
+          <p style="font-size:13.5px;color:var(--text-secondary);margin-bottom:16px;">Bạn nhận được +${qz.score * 2} XP vào hồ sơ học tập.</p>
+          <button onclick="App.restartRadQuiz()" class="btn btn-primary">🔄 Làm lượt mới (10 bộ ngẫu nhiên)</button>
+        </div>
+      `;
+    }
+    const cur = qz.items[qz.idx];
+    const t = cur.target;
+    return `
+      <div class="card" style="max-width:680px;margin:0 auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <span class="tag tag-primary">Câu ${qz.idx + 1} / ${qz.items.length}</span>
+          <span class="tag tag-jade">Đúng: ${qz.score}</span>
+        </div>
+        <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:22px;margin-bottom:14px;">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Bộ thủ này có tên Hán Việt &amp; nghĩa là gì?</div>
+          <div class="hanzi" style="font-size:66px;font-weight:900;color:var(--primary);line-height:1.15;margin:8px 0;">${esc(t.char)}</div>
+          <div style="font-size:13px;color:var(--text-secondary);">Chữ ví dụ: <span class="hanzi" style="font-weight:800;">${esc(t.examples.slice(0, 4).join(" • "))}</span></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+          ${cur.opts
+            .map((opt) => {
+              let cls = "";
+              if (cur.chosenId) {
+                if (opt.id === t.id) cls = "is-correct";
+                else if (opt.id === cur.chosenId) cls = "is-wrong";
+              }
+              return `
+                <button onclick="App.answerRadQuiz('${escJs(opt.id)}')" ${cur.chosenId ? "disabled" : ""} class="choice-row ${cls}">
+                  <div>
+                    <div style="font-weight:800;">Bộ ${esc(opt.hv)} (${esc(opt.py)})</div>
+                    <div style="font-size:12.5px;color:var(--text-secondary);">${esc(opt.vi)}</div>
+                  </div>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+        ${
+          cur.chosenId
+            ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);gap:10px;flex-wrap:wrap;">
+                <span style="font-size:13px;color:var(--text-secondary);">💡 ${esc(t.tip)}</span>
+                <button onclick="App.nextRadQuiz()" class="btn btn-primary">${qz.idx + 1 >= qz.items.length ? "Xem kết quả ➔" : "Câu tiếp ➔"}</button>
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  function setRadTab(tab) {
+    st.radTab = tab;
+    if (tab === "quiz" && !st.radQuiz) startRadQuiz();
+    renderCurrentView();
+  }
+  function selectRadical(id) { st.radSelectedId = id; renderCurrentView(); }
+  function onRadSearch(val) {
+    st.radQuery = val || "";
+    const wrap = el("rad-grid-wrap");
+    if (!wrap) { renderCurrentView(); return; }
+    // Lightweight re-render
+    renderCurrentView();
+    const inp = document.querySelector("#app-main input.input-field");
+    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  }
+  function toggleMasteredRadical(id) {
+    Store.toggleMasteredRadical(id);
+    Voice.playEffect("win");
+    syncTopBar();
+    renderCurrentView();
+  }
+  function practiceWriteRadical(id) {
+    st.radSelectedId = id;
+    st.radTab = "write";
+    renderCurrentView();
+  }
+  function stepRadical(delta) {
+    const idx = DB.RADICALS_50.findIndex((r) => r.id === st.radSelectedId);
+    const next = (idx + delta + DB.RADICALS_50.length) % DB.RADICALS_50.length;
+    st.radSelectedId = DB.RADICALS_50[next].id;
+    renderCurrentView();
+  }
+  function toggleRadGuide() { st.radWriteGuide = !st.radWriteGuide; renderCurrentView(); }
+  function clearRadCanvas() { st.radWriteStrokes = 0; drawRadCanvasBase(); }
+  function gradeRadCanvas() {
+    const sel = DB.RADICALS_50.find((r) => r.id === st.radSelectedId);
+    const fb = el("rad-write-fb");
+    if (st.radWriteStrokes < 1) {
       Voice.playEffect("wrong");
-      if (el("wp-feedback")) {
-        el("wp-feedback").textContent = `⚠️ Bạn mới viết ${ui.writeStrokeCount} nét. Hãy viết đầy đủ chữ 『${ch}』 rồi bấm chấm nhé!`;
-      }
+      if (fb) fb.textContent = "⚠️ Hãy viết ít nhất 1 nét lên ô Mễ Tự Cách trước khi chấm!";
       return;
     }
     Voice.playEffect("win");
-    Voice.speak(ch);
-    Store.state.stats.vocabReviewed++;
-    Store.completeComebackTask("t1");
+    if (sel && !Store.state.masteredRadicals.includes(sel.id)) {
+      Store.toggleMasteredRadical(sel.id);
+      syncTopBar();
+    }
+    if (fb) fb.innerHTML = `<span style="color:var(--jade);">✅ Tuyệt vời! Đã ghi nhận bạn viết thành thạo bộ 『${esc(sel.char)}』 (${esc(sel.hv)}).</span>`;
+  }
+  function answerRadQuiz(optId) {
+    const qz = st.radQuiz;
+    if (!qz) return;
+    const cur = qz.items[qz.idx];
+    if (cur.chosenId) return;
+    cur.chosenId = optId;
+    const ok = optId === cur.target.id;
+    if (ok) {
+      qz.score++;
+      Voice.playEffect("win");
+      Store.recordActivity(1, 2);
+    } else {
+      Voice.playEffect("wrong");
+    }
     syncTopBar();
-    const score = Math.min(99, 78 + Math.min(20, ui.writeStrokeCount * 3));
-    if (el("wp-feedback")) {
-      el("wp-feedback").innerHTML = `<strong style="color:var(--jade);">✅ Tuyệt vời! Chữ 『${ch}』 (${ui.writeStrokeCount} nét) đạt độ cân đối ${score}% trên ô Mễ Tự Cách!</strong>`;
+    renderCurrentView();
+  }
+  function nextRadQuiz() {
+    const qz = st.radQuiz;
+    if (!qz) return;
+    if (qz.idx + 1 >= qz.items.length) {
+      qz.done = true;
+      Voice.playEffect("complete");
+    } else {
+      qz.idx++;
     }
+    renderCurrentView();
   }
-
-  function selectVocab(idx) {
-    ui.vocabIdx = idx;
-    ui.writeCharIdx = 0;
-    ui.exampleQueryOverride = "";
-    ui.revealPinyinOnce = false;
-    ui.revealMeaningOnce = false;
-    Store.state.stats.vocabReviewed++;
-    if (Store.state.stats.vocabReviewed >= 2) Store.completeComebackTask("t1");
-    syncTopBar();
-    renderVocabStep();
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (item) Voice.speak(item.hz);
-  }
-
-  function stepVocab(delta) {
-    const list = Store.getVocab();
-    if (!list.length) return;
-    ui.vocabIdx = (ui.vocabIdx + delta + list.length) % list.length;
-    selectVocab(ui.vocabIdx);
-  }
-
-  function speakCurrentVocab(gender, slow) {
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (!item) return;
-    Voice.speak(item.hz, gender, slow ? 0.72 : undefined);
-  }
-
-  function speakCurrentVocabExample() {
-    const item = Store.getVocab()[ui.vocabIdx];
-    if (!item) return;
-    Voice.speak(item.exZh);
-  }
-
-  function practiceSpeakCurrentVocab() {
-    ui.speakSubMode = "word";
-    ui.speakIdx = ui.vocabIdx;
-    setStep("speak");
-  }
+  function restartRadQuiz() { startRadQuiz(); renderCurrentView(); }
 
   // ==========================================================================
-  // STEP 2: 造句 Đặt câu (V2Z), Đọc dịch (Z2V) & Nghe chép chính tả (Dictation)
+  // VIEW 9: TOP 30 MEASURE WORDS / CLASSIFIERS (量詞) + INTERACTIVE MINI-QUIZ
   // ==========================================================================
-  function setSentenceSubMode(mode) {
-    Voice.playEffect("pop");
-    ui.sentSubMode = mode;
-    ["v2z", "z2v", "dictation"].forEach((m) => {
-      el("ssub-" + m)?.classList.toggle("active", m === mode);
-    });
-    el("sent-v2z-view")?.classList.toggle("hidden", mode === "z2v");
-    el("sent-z2v-view")?.classList.toggle("hidden", mode !== "z2v");
-    prepareSentenceQuestion();
-  }
-
-  function renderSentenceStep() {
-    ["v2z", "z2v", "dictation"].forEach((m) => {
-      el("ssub-" + m)?.classList.toggle("active", m === ui.sentSubMode);
-    });
-    el("sent-v2z-view")?.classList.toggle("hidden", ui.sentSubMode === "z2v");
-    el("sent-z2v-view")?.classList.toggle("hidden", ui.sentSubMode !== "z2v");
-    prepareSentenceQuestion();
-  }
-
-  function prepareSentenceQuestion() {
-    const list = Store.getSentences();
-    if (!list.length) return;
-    if (ui.sentIdx >= list.length) ui.sentIdx = 0;
-    if (ui.sentIdx < 0) ui.sentIdx = list.length - 1;
-    const item = list[ui.sentIdx];
-
-    if (el("sent-tag")) el("sent-tag").textContent = item.tag;
-    if (el("sent-counter")) el("sent-counter").textContent = `Câu ${ui.sentIdx + 1} / ${list.length}`;
-
-    if (ui.sentSubMode === "v2z" || ui.sentSubMode === "dictation") {
-      const isDict = ui.sentSubMode === "dictation";
-      ui.dictRevealed = false;
-      if (el("v2z-mode-label")) {
-        el("v2z-mode-label").textContent = isDict
-          ? "🎧 CHẾ ĐỘ NGHE & CHÉP CHÍNH TẢ (Bấm nghe câu tiếng Trung rồi ghép các thẻ từ bạn nghe được)"
-          : "HÃY DỊCH CÂU TIẾNG VIỆT SAU SANG TIẾNG TRUNG PHỒN THỂ";
-      }
-      if (el("v2z-vi-prompt")) {
-        el("v2z-vi-prompt").innerHTML = isDict
-          ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <button onclick="App.speakCurrentSentence('female', false)" class="btn btn-primary">🔊 Nghe câu đọc mẫu (Nữ)</button>
-              <button onclick="App.speakCurrentSentence('male', false)" class="btn btn-outline">👨 Nghe giọng Nam</button>
-              <button onclick="App.speakCurrentSentence(null, true)" class="btn btn-subtle">🐢 Nghe chậm (0.72x)</button>
-              <span style="font-size:14px;color:var(--text-secondary);">Nghĩa gợi ý: "${item.vi}"</span>
-            </div>`
-          : item.vi;
-      }
-      if (el("v2z-hint")) el("v2z-hint").textContent = `💡 ${item.hint}`;
-      ui.v2zPicked = [];
-      ui.v2zShuffled = shuffle(item.tiles);
-      if (el("v2z-manual-input")) el("v2z-manual-input").value = "";
-      if (el("v2z-feedback")) el("v2z-feedback").classList.add("hidden");
-      renderV2ZTiles();
-      if (isDict) Voice.speak(item.zh);
-    } else {
-      if (el("z2v-pinyin")) el("z2v-pinyin").textContent = item.py;
-      if (el("z2v-feedback")) el("z2v-feedback").classList.add("hidden");
-      const glossWrap = el("z2v-gloss-segments");
-      if (glossWrap) {
-        glossWrap.innerHTML = item.gloss
-          .map(
-            (g) => `
-          <button onclick="VoiceService.speak('${g.w}')" class="card-compact" style="padding:10px 14px;text-align:center;" title="Bấm để nghe cụm từ">
-            <div class="hanzi" style="font-size:24px;font-weight:900;">${g.w}</div>
-            <div style="font-size:12px;color:var(--primary);font-weight:700;">${g.py}</div>
-            <div style="font-size:12px;color:var(--text-muted);">${g.vi}</div>
-          </button>`
-          )
-          .join("");
-      }
-
-      const pool = DB.SENTENCES_DB.filter((s) => s.id !== item.id).map((s) => s.vi);
-      ui.z2vOptions = shuffle([item.vi, ...shuffle(pool).slice(0, 3)]);
-      const optWrap = el("z2v-options");
-      if (optWrap) {
-        optWrap.innerHTML = ui.z2vOptions
-          .map(
-            (opt, idx) => `
-          <button onclick="App.checkZ2VChoice(${idx})" class="vocab-row" style="padding:13px 16px;font-weight:600;">
-            <span>${idx + 1}. ${opt}</span>
-          </button>`
-          )
-          .join("");
-      }
-    }
-  }
-
-  function giveV2ZNextTileHint() {
-    const item = Store.getSentences()[ui.sentIdx];
-    if (!item) return;
-    // Determine the next expected tile index from item.tiles
-    const nextPos = ui.v2zPicked.length;
-    if (nextPos >= item.tiles.length) return;
-    const expectedWord = item.tiles[nextPos];
-    const targetShuffledIdx = ui.v2zShuffled.findIndex(
-      (w, idx) => w === expectedWord && !ui.v2zPicked.includes(idx)
-    );
-    if (targetShuffledIdx >= 0) {
-      pickV2ZTile(targetShuffledIdx);
-    } else {
-      // If user had a wrong prefix, reset to correct prefix + 1
-      ui.v2zPicked = [];
-      for (let i = 0; i <= nextPos && i < item.tiles.length; i++) {
-        const w = item.tiles[i];
-        const sIdx = ui.v2zShuffled.findIndex(
-          (cand, idx) => cand === w && !ui.v2zPicked.includes(idx)
-        );
-        if (sIdx >= 0) ui.v2zPicked.push(sIdx);
-      }
-      Voice.speak(expectedWord);
-      renderV2ZTiles();
-    }
-  }
-
-  function renderV2ZTiles() {
-    const well = el("v2z-answer-well");
-    const bank = el("v2z-tile-bank");
-    if (!well || !bank) return;
-
-    well.classList.toggle("filled", ui.v2zPicked.length > 0);
-    if (ui.v2zPicked.length === 0) {
-      well.innerHTML = `<span style="font-size:13px;color:var(--text-muted);">Chạm vào các thẻ từ Phồn thể bên dưới (hoặc bấm "💡 Gợi ý từ tiếp") để ghép câu...</span>`;
-    } else {
-      well.innerHTML = ui.v2zPicked
-        .map(
-          (tileIdx, pos) => `
-        <button onclick="App.removeV2ZTile(${pos})" class="word-tile tile-picked hanzi">
-          ${ui.v2zShuffled[tileIdx]}
-        </button>`
-        )
-        .join("");
-    }
-
-    bank.innerHTML = ui.v2zShuffled
-      .map((word, idx) => {
-        const used = ui.v2zPicked.includes(idx);
-        return `
-        <button onclick="App.pickV2ZTile(${idx})" ${used ? "disabled" : ""} class="word-tile hanzi">
-          ${word}
-        </button>`;
-      })
-      .join("");
-  }
-
-  function pickV2ZTile(idx) {
-    if (ui.v2zPicked.includes(idx)) return;
-    const word = ui.v2zShuffled[idx];
-    if (!/[，。？！]/.test(word)) Voice.speak(word);
-    else Voice.playEffect("pop");
-    ui.v2zPicked.push(idx);
-    renderV2ZTiles();
-    if (ui.v2zPicked.length === ui.v2zShuffled.length) {
-      checkV2ZAnswer();
-    }
-  }
-
-  function removeV2ZTile(pos) {
-    Voice.playEffect("pop");
-    ui.v2zPicked.splice(pos, 1);
-    renderV2ZTiles();
-  }
-
-  function resetV2Z() {
-    Voice.playEffect("pop");
-    ui.v2zPicked = [];
-    if (el("v2z-manual-input")) el("v2z-manual-input").value = "";
-    if (el("v2z-feedback")) el("v2z-feedback").classList.add("hidden");
-    renderV2ZTiles();
-  }
-
-  function checkV2ZAnswer() {
-    const list = Store.getSentences();
-    const item = list[ui.sentIdx];
-    if (!item) return;
-
-    const typed = (el("v2z-manual-input")?.value || "").trim();
-    const built = typed || ui.v2zPicked.map((i) => ui.v2zShuffled[i]).join("");
-    const cleanBuilt = Speech.cleanHanzi(built);
-    const cleanTarget = Speech.cleanHanzi(item.zh);
-
-    const fb = el("v2z-feedback");
-    if (!fb) return;
-    fb.classList.remove("hidden");
-
-    if (cleanBuilt && cleanBuilt === cleanTarget) {
-      Voice.playEffect("win");
-      Voice.speak(item.zh);
-      Store.state.stats.sentencesDone++;
-      Store.completeComebackTask("t2");
-      syncTopBar();
-      fb.style.background = "var(--jade-soft)";
-      fb.style.borderColor = "var(--jade-border)";
-      fb.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div>
-            <div style="font-weight:800;color:var(--jade);">✅ Chính xác! Bạn đã hoàn thành câu chuẩn Phồn thể:</div>
-            <div class="hanzi" style="font-size:20px;font-weight:900;margin-top:4px;">${item.zh}</div>
-            <div style="font-size:13px;color:var(--text-secondary);">${item.py} — "${item.vi}"</div>
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button onclick="App.jumpToSpeakSentence()" class="btn btn-sm btn-outline">🎙️ Luyện nói câu này</button>
-            <button onclick="App.stepSentence(1)" class="btn btn-sm btn-jade">Câu tiếp theo ➔</button>
-          </div>
-        </div>`;
-    } else {
-      Voice.playEffect("wrong");
-      fb.style.background = "var(--primary-soft)";
-      fb.style.borderColor = "var(--primary)";
-      fb.innerHTML = `
-        <div style="font-weight:800;color:var(--primary-text);">⚠️ Chưa khớp hoàn toàn. Hãy thử bấm "💡 Gợi ý từ tiếp":</div>
-        <div style="font-size:13px;margin-top:4px;">Câu của bạn: <b class="hanzi">${DB.toTraditional(built) || "(chưa chọn)"}</b></div>
-        <div style="font-size:13px;color:var(--text-secondary);margin-top:2px;">Gợi ý: ${item.hint}</div>`;
-    }
-  }
-
-  function checkZ2VChoice(optIdx) {
-    const list = Store.getSentences();
-    const item = list[ui.sentIdx];
-    if (!item) return;
-    const chosen = ui.z2vOptions[optIdx];
-    const fb = el("z2v-feedback");
-    if (!fb) return;
-    fb.classList.remove("hidden");
-
-    if (chosen === item.vi) {
-      Voice.playEffect("win");
-      Voice.speak(item.zh);
-      Store.state.stats.sentencesDone++;
-      Store.completeComebackTask("t2");
-      syncTopBar();
-      fb.style.background = "var(--jade-soft)";
-      fb.style.borderColor = "var(--jade-border)";
-      fb.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div>
-            <div style="font-weight:800;color:var(--jade);">✅ Dịch chính xác!</div>
-            <div style="font-size:14px;margin-top:2px;">"${item.vi}"</div>
-          </div>
-          <div style="display:flex;gap:8px;">
-            <button onclick="App.jumpToSpeakSentence()" class="btn btn-sm btn-outline">🎙️ Luyện nói câu này</button>
-            <button onclick="App.stepSentence(1)" class="btn btn-sm btn-jade">Câu tiếp theo ➔</button>
-          </div>
-        </div>`;
-    } else {
-      Voice.playEffect("wrong");
-      fb.style.background = "var(--primary-soft)";
-      fb.style.borderColor = "var(--primary)";
-      fb.innerHTML = `<div style="font-weight:800;color:var(--primary-text);">❌ Chưa đúng. Hãy chạm vào từng cụm chữ Hán ở trên để xem nghĩa rồi chọn lại nhé!</div>`;
-    }
-  }
-
-  function stepSentence(delta) {
-    const list = Store.getSentences();
-    if (!list.length) return;
-    Voice.playEffect("pop");
-    ui.sentIdx = (ui.sentIdx + delta + list.length) % list.length;
-    prepareSentenceQuestion();
-  }
-
-  function speakCurrentSentence(gender, slow) {
-    const item = Store.getSentences()[ui.sentIdx];
-    if (!item) return;
-    Voice.speak(item.zh, gender, slow ? 0.72 : undefined);
-  }
-
-  function jumpToSpeakSentence() {
-    ui.speakSubMode = "sentence";
-    ui.speakIdx = ui.sentIdx;
-    setStep("speak");
-  }
-
-  // ==========================================================================
-  // STEP 3: 口說 Phòng Luyện Nói, Biểu Đồ Thanh Điệu, Biến Điệu & Shadowing
-  // ==========================================================================
-  function getSpeakItems() {
-    if (ui.speakSubMode === "custom") {
-      const customList = ui.customSentencesHistory.map((c, idx) => ({
-        lesson: 1,
-        part: 1,
-        tag: `✍️ Câu tự nhập #${idx + 1} • Luyện nói tự do (zh-TW)`,
-        zh: c.zh,
-        py: c.py || DB.generateSentencePinyin(c.zh),
-        vi: c.vi || "Câu tiếng Trung Phồn thể tự nhập để luyện phát âm & thanh điệu",
-        tip: `Chú ý biểu đồ thanh điệu và quy tắc biến điệu tự động cho câu 『${c.zh}』.`
-      }));
-      if (ui.customSpeakItem) {
-        return [
-          ui.customSpeakItem,
-          ...customList.filter((x) => x.zh !== ui.customSpeakItem.zh)
-        ];
-      }
-      return customList;
-    }
-    if (ui.customSpeakItem) {
-      return [
-        ui.customSpeakItem,
-        ...Store.getSentences().map((s) => ({
-          lesson: s.lesson,
-          part: s.part,
-          tag: s.tag,
-          zh: s.zh,
-          py: s.py,
-          vi: s.vi,
-          tip: s.hint
-        }))
-      ];
-    }
-    if (ui.speakSubMode === "word") {
-      return Store.getVocab().map((w) => ({
-        lesson: w.lesson,
-        part: w.part,
-        tag: `Bài ${w.lesson} (P.${w.part}) • Từ vựng [${w.hv || ""}]`,
-        zh: w.hz,
-        py: w.py,
-        vi: `${w.vi} — Ví dụ: ${w.exZh}`,
-        tip: `Chú ý giữ đúng thanh điệu của 『${w.hz}』(${w.py}) và phát âm rõ khẩu hình.`
-      }));
-    }
-    if (ui.speakSubMode === "roleplay") {
-      return Store.getRoleplay().map((r) => ({
-        lesson: r.lesson,
-        part: r.part,
-        tag: `Bài ${r.lesson} (P.${r.part}) • Hội thoại nhập vai`,
-        speaker: r.speaker,
-        questionZh: r.questionZh,
-        questionPy: r.questionPy,
-        questionVi: r.questionVi,
-        zh: r.zh,
-        py: r.py,
-        vi: r.vi,
-        tip: r.tip
-      }));
-    }
-    return Store.getSentences().map((s) => ({
-      lesson: s.lesson,
-      part: s.part,
-      tag: s.tag,
-      zh: s.zh,
-      py: s.py,
-      vi: s.vi,
-      tip: s.hint
-    }));
-  }
-
-  function setSpeakSubMode(mode) {
-    Voice.playEffect("pop");
-    if (Speech.getIsRecording()) Speech.stopRecording(false);
-    ui.customSpeakItem = null;
-    ui.speakSubMode = mode;
-    ui.speakIdx = 0;
-    if (mode === "custom") {
-      ui.customSpeakOpen = true;
-    }
-    ["sentence", "word", "roleplay", "custom"].forEach((m) => {
-      el("spk-sub-" + m)?.classList.toggle("active", m === mode);
-    });
-    renderSpeakStep();
-    if (mode === "custom") {
-      setTimeout(() => el("spk-custom-zh-input")?.focus(), 60);
-    }
-  }
-
-  function toggleCustomSpeakComposer() {
-    Voice.playEffect("pop");
-    ui.customSpeakOpen = !ui.customSpeakOpen;
-    el("spk-custom-box")?.classList.toggle("hidden", !ui.customSpeakOpen);
-    if (ui.customSpeakOpen) {
-      renderCustomSpeakHistory();
-      setTimeout(() => el("spk-custom-zh-input")?.focus(), 60);
-    }
-  }
-
-  function pickSampleCustomSentence(zh, vi) {
-    if (el("spk-custom-zh-input")) el("spk-custom-zh-input").value = zh;
-    if (el("spk-custom-vi-input")) el("spk-custom-vi-input").value = vi || "";
-    applyCustomSpeakSentence(zh, vi);
-  }
-
-  function applyCustomSpeakSentence(zhOverride, viOverride) {
-    const rawZh =
-      zhOverride !== undefined
-        ? zhOverride
-        : (el("spk-custom-zh-input")?.value || "").trim();
-    const rawVi =
-      viOverride !== undefined
-        ? viOverride
-        : (el("spk-custom-vi-input")?.value || "").trim();
-
-    const tradZh = DB.toTraditional(rawZh);
-    if (!tradZh) {
-      Voice.playEffect("wrong");
-      if (el("spk-status")) {
-        el("spk-status").textContent = "⚠️ Hãy nhập ít nhất 1 chữ Hán vào ô Tự nhập câu để bắt đầu luyện nói!";
-      }
-      el("spk-custom-zh-input")?.focus();
-      return;
-    }
-
-    const autoPy = DB.generateSentencePinyin(tradZh);
-    const meaningText =
-      rawVi || "Câu tiếng Trung Phồn thể tự chọn để luyện phát âm & thanh điệu";
-
-    // Add to history (deduplicated)
-    ui.customSentencesHistory = [
-      { zh: tradZh, py: autoPy, vi: meaningText },
-      ...ui.customSentencesHistory.filter((c) => c.zh !== tradZh)
-    ].slice(0, 6);
-
-    ui.customSpeakItem = {
-      lesson: 1,
-      part: 1,
-      tag: "✍️ Câu tự nhập • Luyện nói tự do (zh-TW)",
-      zh: tradZh,
-      py: autoPy,
-      vi: meaningText,
-      tip: `Đọc rõ từng chữ Hán trong câu 『${tradZh}』, chú ý các thẻ cảnh báo biến điệu (nếu có) ở trên.`
-    };
-    ui.speakSubMode = "custom";
-    ui.speakIdx = 0;
-    ui.customSpeakOpen = true;
-    if (el("spk-custom-zh-input")) el("spk-custom-zh-input").value = tradZh;
-    Voice.playEffect("pop");
-    renderSpeakStep();
-    Voice.speak(tradZh);
-  }
-
-  function renderCustomSpeakHistory() {
-    const wrap = el("spk-custom-history");
-    if (!wrap) return;
-    if (!ui.customSentencesHistory.length) {
-      wrap.innerHTML = "";
-      return;
-    }
-    wrap.innerHTML =
-      `<span style="font-size:12px;color:var(--text-muted);font-weight:700;">🕒 Câu đã nhập gần đây:</span>` +
-      ui.customSentencesHistory
-        .map((c, idx) => {
-          const safeZh = (c.zh || "").replace(/'/g, "\\'");
-          const safeVi = (c.vi || "").replace(/'/g, "\\'");
-          return `<button onclick="App.pickSampleCustomSentence('${safeZh}', '${safeVi}')" class="tag hanzi" title="${c.py}">${idx + 1}. ${c.zh}</button>`;
-        })
-        .join("");
-  }
-
-  function renderSpeakTargetChars(zhText, activeCharIdx = -1) {
-    const wrap = el("spk-target-zh");
-    if (!wrap) return;
-    let cleanCounter = 0;
-    wrap.innerHTML = Array.from(zhText || "")
-      .map((ch) => {
-        if (/[，。？！、\s]/.test(ch)) {
-          return `<span style="opacity:0.55;">${ch}</span>`;
-        }
-        const idx = cleanCounter++;
-        const cls =
-          idx === activeCharIdx
-            ? "speak-char char-active"
-            : activeCharIdx >= 0 && idx < activeCharIdx
-            ? "speak-char char-done"
-            : "speak-char";
-        return `<span onclick="VoiceService.speak('${ch}')" title="Bấm để nghe chữ ${ch}" class="${cls}">${ch}</span>`;
-      })
-      .join("");
-  }
-
-  function renderToneContourAndSandhi(zhText) {
-    const analysis = DB.analyzeSentenceTones(zhText);
-    const contourWrap = el("spk-tone-contours");
-    const sandhiBox = el("spk-sandhi-alerts");
-
-    if (contourWrap) {
-      contourWrap.innerHTML = analysis.items
-        .map(
-          (it) => `
-        <button onclick="VoiceService.speak('${it.ch}')" class="tone-chip ${
-            it.sandhiRule ? "sandhi-changed" : ""
-          }" title="${it.sandhiRule || "Bấm để nghe riêng chữ " + it.ch}">
-          <span class="hanzi" style="font-size:16px;font-weight:900;">${it.ch}</span>
-          <span style="font-size:12px;color:var(--primary);font-weight:700;">${it.py || "—"}</span>
-          <span style="font-size:12px;color:var(--text-secondary);font-weight:600;">${
-            TONE_CONTOUR_LABELS[it.spokenTone] || "T0 ·"
-          }</span>
-        </button>`
-        )
-        .join("");
-    }
-
-    if (sandhiBox) {
-      if (analysis.sandhiAlerts.length > 0) {
-        sandhiBox.classList.remove("hidden");
-        sandhiBox.innerHTML = analysis.sandhiAlerts.map((a) => `<div>${a}</div>`).join("");
-      } else {
-        sandhiBox.classList.add("hidden");
-      }
-    }
-  }
-
-  function renderSpeakStep() {
-    const list = getSpeakItems();
-    if (!list.length) return;
-    if (ui.speakIdx >= list.length) ui.speakIdx = 0;
-    if (ui.speakIdx < 0) ui.speakIdx = list.length - 1;
-    const item = list[ui.speakIdx];
-    ui.charOverrides = {};
-
-    ["sentence", "word", "roleplay", "custom"].forEach((m) => {
-      el("spk-sub-" + m)?.classList.toggle("active", m === ui.speakSubMode);
-    });
-
-    el("spk-custom-box")?.classList.toggle("hidden", !ui.customSpeakOpen && ui.speakSubMode !== "custom");
-    if (ui.customSpeakOpen || ui.speakSubMode === "custom") {
-      renderCustomSpeakHistory();
-    }
-
-    if (el("spk-tag")) el("spk-tag").textContent = item.tag;
-    if (el("spk-counter")) el("spk-counter").textContent = `Mục ${ui.speakIdx + 1} / ${list.length}`;
-    renderSpeakTargetChars(item.zh, -1);
-    renderToneContourAndSandhi(item.zh);
-    if (el("spk-target-py")) el("spk-target-py").textContent = item.py;
-    if (el("spk-target-vi")) el("spk-target-vi").textContent = `"${item.vi}"`;
-    if (el("spk-tip")) el("spk-tip").textContent = `💡 ${item.tip}`;
-
-    const rpBox = el("spk-roleplay-box");
-    if (rpBox) {
-      if (ui.speakSubMode === "roleplay" && item.questionZh) {
-        rpBox.classList.remove("hidden");
-        if (el("spk-rp-speaker")) el("spk-rp-speaker").textContent = `🧑‍🏫 Đối tác: ${item.speaker}`;
-        if (el("spk-rp-qzh")) el("spk-rp-qzh").textContent = item.questionZh;
-        if (el("spk-rp-qpy")) el("spk-rp-qpy").textContent = `${item.questionPy} — (${item.questionVi})`;
-      } else {
-        rpBox.classList.add("hidden");
-      }
-    }
-
-    if (el("spk-input")) el("spk-input").value = "";
-    if (el("spk-eval-card")) el("spk-eval-card").classList.add("hidden");
-    if (el("spk-diag-box")) el("spk-diag-box").classList.add("hidden");
-    if (el("spk-status")) {
-      el("spk-status").textContent = "Sẵn sàng thu âm — bấm Bấm để nói hoặc Đọc đuổi Shadowing";
-    }
-    el("spk-open-https-top")?.classList.toggle(
-      "hidden",
-      !Speech.isEmbedded() || Speech.onPublicSite()
-    );
-  }
-
-  function startShadowingPractice() {
-    const item = getSpeakItems()[ui.speakIdx];
-    if (!item) return;
-    if (Speech.getIsRecording()) {
-      Speech.stopRecording(false);
-    }
-    const statusEl = el("spk-status");
-    if (statusEl) {
-      statusEl.textContent = "🎧 Đang phát câu mẫu... Chuẩn bị đọc đuổi theo ngay khi mẫu dứt lời!";
-    }
-    Voice.speak(item.zh, Store.state.voiceGender, 0.85, () => {
-      if (statusEl) statusEl.textContent = "🎙️ Đến lượt bạn! Hãy đọc to câu vừa nghe...";
-      toggleMic();
-    });
-  }
-
-  function stepSpeak(delta) {
-    const list = getSpeakItems();
-    if (!list.length) return;
-    Voice.playEffect("pop");
-    if (Speech.getIsRecording()) Speech.stopRecording(false);
-    ui.speakIdx = (ui.speakIdx + delta + list.length) % list.length;
-    renderSpeakStep();
-  }
-
-  function speakTargetAudio(gender, slow) {
-    const item = getSpeakItems()[ui.speakIdx];
-    if (!item) return;
-    Voice.speak(item.zh, gender, slow ? 0.7 : undefined);
-  }
-
-  function speakRoleplayPartner() {
-    const item = getSpeakItems()[ui.speakIdx];
-    if (item && item.questionZh) Voice.speak(item.questionZh);
-  }
-
-  function setWaveformLevel(level) {
-    const wave = el("spk-waveform");
-    if (!wave) return;
-    const bars = wave.querySelectorAll("span");
-    bars.forEach((b, i) => {
-      if (level <= 0) {
-        b.style.height = i % 2 === 0 ? "8px" : "13px";
-      } else {
-        const h = 5 + Math.round(level * 22 * (0.6 + 0.4 * Math.sin(Date.now() / 85 + i)));
-        b.style.height = `${Math.max(5, h)}px`;
-      }
-    });
-  }
-
-  function startIdleWaveAnimation(active) {
-    if (ui.waveIdleTimer) {
-      clearInterval(ui.waveIdleTimer);
-      ui.waveIdleTimer = null;
-    }
-    if (!active) {
-      setWaveformLevel(0);
-      return;
-    }
-    ui.waveIdleTimer = setInterval(() => {
-      setWaveformLevel(0.35 + Math.random() * 0.45);
-    }, 110);
-  }
-
-  function toggleMic() {
-    Voice.playEffect("pop");
-    if (Speech.getIsRecording()) {
-      Speech.stopRecording(true);
-      return;
-    }
-
-    const list = getSpeakItems();
-    const item = list[ui.speakIdx];
-    if (!item) return;
-
-    const micBtn = el("spk-mic-btn");
-    const statusEl = el("spk-status");
-    const inp = el("spk-input");
-    const diagBox = el("spk-diag-box");
-
-    if (diagBox) diagBox.classList.add("hidden");
-    if (el("spk-eval-card")) el("spk-eval-card").classList.add("hidden");
-    if (inp) inp.value = "";
-
-    startIdleWaveAnimation(true);
-
-    Speech.startRecording({
-      targetZh: item.zh,
-      onStateChange(phase, remainSec) {
-        if (!micBtn) return;
-        micBtn.classList.add("btn-mic-recording");
-        if (phase === "starting") {
-          micBtn.innerHTML = `<span>⏳</span><span>Đang mở Micro...</span>`;
-          if (statusEl) statusEl.textContent = "Hãy bấm Cho phép (Allow) nếu trình duyệt hỏi quyền Micro";
-        } else if (phase === "listening" || phase === "tick") {
-          micBtn.innerHTML = `<span>⏹️</span><span>Đang thu âm (${remainSec}s) • Bấm để chấm</span>`;
-          if (phase === "listening" && statusEl) {
-            statusEl.textContent = "🔴 Micro đang thu — hãy đọc to rõ câu tiếng Trung ở trên!";
-          }
-        }
-      },
-      onLevel(level) {
-        if (ui.waveIdleTimer) {
-          clearInterval(ui.waveIdleTimer);
-          ui.waveIdleTimer = null;
-        }
-        setWaveformLevel(level);
-      },
-      onAudioReady() {
-        el("spk-playback-btn")?.classList.remove("hidden");
-      },
-      onLiveUpdate(liveText) {
-        if (inp) inp.value = liveText;
-        if (statusEl) statusEl.textContent = `🗣️ Đang nghe: 「${liveText}」`;
-        const targetChars = Array.from(Speech.cleanHanzi(item.zh));
-        const spokenChars = Array.from(Speech.cleanHanzi(liveText));
-        renderSpeakTargetChars(item.zh, Math.min(spokenChars.length, targetChars.length - 1));
-      },
-      onError(errMsg, isFatal) {
-        showSpeakDiagnostic(errMsg, isFatal);
-        if (isFatal && inp) {
-          inp.focus();
-          inp.placeholder =
-            "🎙️ Bấm phím 🎤 Micro trên bàn phím (hoặc Win+H) để nói tiếng Trung trực tiếp vào đây — tự động chấm sau 1 giây!";
-        }
-      },
-      onFinish({ shouldGrade, transcript, error, fatalError }) {
-        startIdleWaveAnimation(false);
-        renderSpeakTargetChars(item.zh, -1);
-        if (micBtn) {
-          micBtn.classList.remove("btn-mic-recording");
-          micBtn.innerHTML = `<span>🎙️</span><span>Bấm để nói (zh-TW)</span>`;
-        }
-        if (!shouldGrade) return;
-
-        const finalSpoken = transcript || (inp ? DB.toTraditional(inp.value.trim()) : "");
-        if (!finalSpoken) {
-          if (statusEl) statusEl.textContent = "⚠️ Chưa nhận được câu tiếng Trung nào.";
-          showSpeakDiagnostic(
-            error ||
-              "Chưa thu được giọng nói. Nếu bạn đang ở khung xem trước của chat, hãy mở ứng dụng ở tab riêng (HTTPS) hoặc dùng phím 🎤 Micro trên bàn phím để nói vào ô chữ Hán.",
-            Speech.isEmbedded() || fatalError
-          );
-          if (Speech.isEmbedded() && inp) inp.focus();
-          Voice.playEffect("wrong");
-          return;
-        }
-        if (inp) inp.value = finalSpoken;
-        if (statusEl) statusEl.textContent = `✅ Đã thu nhận: 「${finalSpoken}」`;
-        evaluateCurrentSpeech(finalSpoken);
-      }
-    });
-  }
-
-  function showSpeakDiagnostic(msg, showLink) {
-    const box = el("spk-diag-box");
-    const text = el("spk-diag-text");
-    const link = el("spk-diag-link");
-    if (!box || !text) return;
-    box.classList.remove("hidden");
-    text.textContent = msg;
-    if (link) {
-      link.classList.toggle("hidden", !showLink || Speech.onPublicSite());
-    }
-  }
-
-  function handleSpeakInputLive(val) {
-    const clean = DB.toTraditional((val || "").trim());
-    if (!clean) return;
-    const item = getSpeakItems()[ui.speakIdx];
-    if (item) {
-      const spokenLen = Array.from(Speech.cleanHanzi(clean)).length;
-      const targetLen = Array.from(Speech.cleanHanzi(item.zh)).length;
-      renderSpeakTargetChars(item.zh, Math.min(spokenLen - 1, targetLen - 1));
-    }
-    const statusEl = el("spk-status");
-    if (statusEl) statusEl.textContent = `🗣️ Đang nhận: 「${clean}」 (tự động chấm sau 1 giây)...`;
-    if (ui.dictationTimer) clearTimeout(ui.dictationTimer);
-    ui.dictationTimer = setTimeout(() => {
-      evaluateCurrentSpeech(clean);
-    }, 1100);
-  }
-
-  function runDemoSpeech(preset) {
-    Voice.playEffect("pop");
-    if (Speech.getIsRecording()) Speech.stopRecording(false);
-    ui.charOverrides = {};
-    const item = getSpeakItems()[ui.speakIdx];
-    if (!item) return;
-
-    let sample = item.zh;
-    if (preset === "near") {
-      const chars = Array.from(item.zh);
-      for (let i = 0; i < chars.length; i++) {
-        const grp = DB.HOMOPHONE_GROUPS.find((g) => g.includes(chars[i]));
-        if (grp) {
-          const alt = grp.find((c) => c !== chars[i]);
-          if (alt) {
-            chars[i] = alt;
-            break;
-          }
-        }
-      }
-      sample = chars.join("");
-    } else if (preset === "wrong") {
-      sample = item.zh.slice(0, Math.max(2, Math.floor(item.zh.length / 2)));
-    }
-    if (el("spk-input")) el("spk-input").value = sample;
-    if (el("spk-status")) el("spk-status").textContent = `🧪 Demo chấm mẫu với câu: 「${sample}」`;
-    evaluateCurrentSpeech(sample);
-  }
-
-  function toggleCharOverride(charIdx) {
-    Voice.playEffect("pop");
-    const cur = ui.charOverrides[charIdx] || "exact";
-    const nextMap = { exact: "near", near: "missing", missing: "exact" };
-    ui.charOverrides[charIdx] = nextMap[cur] || "near";
-    evaluateCurrentSpeech(el("spk-input")?.value, true);
-  }
-
-  function evaluateCurrentSpeech(overrideText, isReEval = false) {
-    const item = getSpeakItems()[ui.speakIdx];
-    if (!item) return;
-    const raw = overrideText !== undefined ? overrideText : el("spk-input")?.value || "";
-    const res = Speech.gradeSpeech(item.zh, raw, ui.charOverrides);
-
-    if (!res) {
-      if (el("spk-status")) {
-        el("spk-status").textContent = "⚠️ Chưa có câu tiếng Trung nào để chấm — hãy bấm Bấm để nói trước.";
-      }
-      if (el("spk-eval-card")) el("spk-eval-card").classList.add("hidden");
-      return;
-    }
-
-    res.charResults.forEach((cr) => {
-      ui.charOverrides[cr.idx] = cr.status;
-    });
-
-    if (!isReEval) {
-      Store.state.stats.speakScores.push(res.totalScore);
-      Store.completeComebackTask("t3");
-      syncTopBar();
-      if (res.totalScore >= 80) Voice.playEffect("win");
-      else Voice.playEffect("wrong");
-    }
-
-    const card = el("spk-eval-card");
-    if (card) card.classList.remove("hidden");
-
-    if (el("spk-score-badge")) {
-      el("spk-score-badge").textContent = `${res.totalScore}%`;
-      el("spk-score-badge").style.background =
-        res.totalScore >= 85
-          ? "var(--jade)"
-          : res.totalScore >= 65
-          ? "var(--amber)"
-          : "var(--primary)";
-    }
-
-    if (el("spk-verdict-title")) {
-      el("spk-verdict-title").textContent =
-        res.totalScore >= 88
-          ? "🏆 Phát âm rất chuẩn Đài Loan! (發音非常標準)"
-          : res.totalScore >= 65
-          ? "👍 Khá tốt! Chỉ cần chỉnh nhẹ thanh điệu một vài chữ"
-          : "💪 Cần đọc chậm và rõ từng chữ Hán hơn";
-    }
-    if (el("spk-verdict-sub")) {
-      el("spk-verdict-sub").textContent = `Khớp chính xác ${res.exactCount}/${res.totalTarget} chữ Phồn thể • Thanh điệu: ${res.toneScore}% • Độ trôi chảy: ${res.fluencyScore}%`;
-    }
-
-    const grid = el("spk-char-grid");
-    if (grid) {
-      grid.innerHTML = res.charResults
-        .map((cr) => {
-          const statusLabel =
-            cr.status === "exact"
-              ? "✅ Chuẩn"
-              : cr.status === "near"
-              ? `⚠️ Lệch: ${cr.spoken}`
-              : "❌ Thiếu";
-          return `
-          <div class="char-eval-card status-${cr.status}">
-            <button onclick="VoiceService.speak('${cr.target}')" style="display:flex;flex-direction:column;align-items:center;" title="Bấm để nghe phát âm chữ ${cr.target}">
-              <span style="font-size:12px;color:var(--text-secondary);font-weight:700;">🔊 ${cr.py || "—"}</span>
-              <span class="hanzi" style="font-size:24px;font-weight:900;">${cr.target}</span>
-              <span style="font-size:12px;font-weight:700;">${statusLabel}</span>
-            </button>
-            <button onclick="App.toggleCharOverride(${cr.idx})" class="tag" style="margin-top:4px;font-size:12px;">🔁 Đổi</button>
-          </div>`;
-        })
-        .join("");
-    }
-
-    const notesEl = el("spk-teacher-notes");
-    if (notesEl) {
-      const lines = [];
-      lines.push(
-        `<div>• <b>Câu thu nhận:</b> <span class="hanzi" style="font-weight:800;">「${res.spokenTrad}」</span> — <b>Câu chuẩn:</b> <span class="hanzi" style="font-weight:800;color:var(--jade);">「${item.zh}」</span></div>`
-      );
-      if (res.nearNotes.length) {
-        lines.push(
-          `<div style="color:var(--amber);margin-top:4px;">⚠️ <b>Lệch âm / thanh điệu:</b> ${res.nearNotes.join("; ")}.</div>`
-        );
-      }
-      if (res.missingNotes.length) {
-        lines.push(
-          `<div style="color:var(--primary-text);margin-top:4px;">❌ <b>Chữ còn thiếu hoặc chưa rõ:</b> ${res.missingNotes.join(", ")}. Hãy bấm vào từng ô chữ ở trên để nghe mẫu riêng từng chữ.</div>`
-        );
-      }
-      if (res.totalScore >= 88 && !res.nearNotes.length && !res.missingNotes.length) {
-        lines.push(
-          `<div style="color:var(--jade);margin-top:4px;">✅ Bạn phát âm đầy đủ các âm tiết và giữ đúng thanh điệu Bài ${item.lesson}.</div>`
-        );
-      }
-      notesEl.innerHTML = lines.join("");
-    }
-  }
-
-  // ==========================================================================
-  // STEP 4: 測驗 Kiểm tra & Tiến độ
-  // ==========================================================================
-  function setTestSubMode(mode) {
-    Voice.playEffect("pop");
-    if (mode !== "match") {
-      stopMatchTimer();
-    }
-    ui.testSubMode = mode;
-    ["match", "tone", "detective", "quiz", "progress"].forEach((m) => {
-      el("tsub-" + m)?.classList.toggle("active", m === mode);
-      el("test-view-" + m)?.classList.toggle("hidden", m !== mode);
-    });
-    renderTestStep();
-  }
-
-  function renderTestStep() {
-    ["match", "tone", "detective", "quiz", "progress"].forEach((m) => {
-      el("tsub-" + m)?.classList.toggle("active", m === ui.testSubMode);
-      el("test-view-" + m)?.classList.toggle("hidden", m !== ui.testSubMode);
-    });
-
-    if (ui.testSubMode === "match") {
-      if (!ui.matchCards.length) initMatchGame();
-      else {
-        if (ui.matchMatched.size < ui.matchCards.length && !ui.matchTimerInterval) {
-          startMatchTimer();
-        }
-        renderMatchBoard();
-      }
-    } else if (ui.testSubMode === "tone") {
-      if (!ui.toneQuizItem) nextToneQuiz();
-      else renderToneQuiz();
-    } else if (ui.testSubMode === "detective") {
-      renderDetectiveQuestion();
-    } else if (ui.testSubMode === "quiz") {
-      if (!ui.quizItem) nextQuickQuiz();
-      else renderQuickQuiz();
-    } else if (ui.testSubMode === "progress") {
-      renderProgressDashboard();
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // 4A. Pure Traditional Hanzi ⟷ Pinyin Match Game (6/8/10 pairs, Timer, Combo)
-  // --------------------------------------------------------------------------
-  function setMatchDifficulty(pairCount) {
-    Voice.playEffect("pop");
-    ui.matchPairCount = [6, 8, 10].includes(Number(pairCount)) ? Number(pairCount) : 6;
-    initMatchGame();
-  }
-
-  function startMatchTimer() {
-    stopMatchTimer();
-    ui.matchTimerInterval = setInterval(() => {
-      if (ui.currentStep !== "test" || ui.testSubMode !== "match") return;
-      if (ui.matchCards.length > 0 && ui.matchMatched.size < ui.matchCards.length) {
-        ui.matchSeconds++;
-        if (el("match-timer")) {
-          el("match-timer").textContent = `⏱️ ${formatMMSS(ui.matchSeconds)}`;
-        }
-      }
-    }, 1000);
-  }
-
-  function stopMatchTimer() {
-    if (ui.matchTimerInterval) {
-      clearInterval(ui.matchTimerInterval);
-      ui.matchTimerInterval = null;
-    }
-  }
-
-  function updateMatchToolbarUI() {
-    const pairTarget = ui.matchPairCount || 6;
-    [6, 8, 10].forEach((n) => {
-      el("match-diff-" + n)?.classList.toggle("active", n === pairTarget);
-    });
-
-    if (el("match-timer")) {
-      el("match-timer").textContent = `⏱️ ${formatMMSS(ui.matchSeconds)}`;
-    }
-    const comboEl = el("match-combo");
-    if (comboEl) {
-      comboEl.textContent = `🔥 Combo: x${ui.matchCombo}`;
-      comboEl.classList.toggle("combo-hot", ui.matchCombo >= 2);
-    }
-    if (el("match-max-combo")) {
-      el("match-max-combo").textContent = `Max Combo: x${ui.matchMaxCombo}`;
-    }
-    const totalPairs = Math.max(1, Math.floor(ui.matchCards.length / 2));
-    const donePairs = Math.floor(ui.matchMatched.size / 2);
-    if (el("match-pairs-left")) {
-      el("match-pairs-left").textContent = `Đã ghép: ${donePairs} / ${totalPairs} cặp`;
-    }
-    const bestSec = ui.matchBestTimes[pairTarget];
-    if (el("match-best-time")) {
-      el("match-best-time").textContent = bestSec
-        ? `🏆 Kỷ lục (${pairTarget} cặp): ${formatMMSS(bestSec)}`
-        : `🏆 Kỷ lục (${pairTarget} cặp): —`;
-    }
-  }
-
-  function initMatchGame() {
-    const pairTarget = ui.matchPairCount || 6;
-    let pool = shuffle(Store.getVocab());
-    if (pool.length < pairTarget) {
-      const existingIds = new Set(pool.map((w) => w.id));
-      const extras = shuffle(DB.VOCAB_DB.filter((w) => !existingIds.has(w.id)));
-      pool = pool.concat(extras);
-    }
-    pool = pool.slice(0, pairTarget);
-
-    // Pure Traditional Hanzi ⟷ Pinyin pairs (NO Vietnamese meaning, NO lesson number)
-    const cards = [];
-    pool.forEach((w) => {
-      cards.push({ id: w.id, type: "hz", label: w.hz, hz: w.hz });
-      cards.push({ id: w.id, type: "py", label: w.py, hz: w.hz });
-    });
-
-    ui.matchCards = shuffle(cards);
-    ui.matchFirstIdx = null;
-    ui.matchWrongPair = [];
-    ui.matchMatched = new Set();
-    ui.matchCombo = 0;
-    ui.matchMaxCombo = 0;
-    ui.matchMoves = 0;
-    ui.matchSeconds = 0;
-    startMatchTimer();
-    renderMatchBoard();
-  }
-
-  function renderMatchBoard() {
-    updateMatchToolbarUI();
-    const board = el("match-board");
-    if (!board) return;
-
-    if (ui.matchMatched.size === ui.matchCards.length && ui.matchCards.length > 0) {
-      stopMatchTimer();
-      const totalPairs = Math.floor(ui.matchCards.length / 2);
-      const prevBest = ui.matchBestTimes[totalPairs];
-      if (!prevBest || ui.matchSeconds < prevBest) {
-        ui.matchBestTimes[totalPairs] = ui.matchSeconds;
-      }
-      updateMatchToolbarUI();
-      const acc = ui.matchMoves > 0 ? Math.round((totalPairs / ui.matchMoves) * 100) : 100;
-      board.innerHTML = `
-        <div style="grid-column:1/-1;text-align:center;padding:26px 20px;background:var(--jade-soft);border:1px solid var(--jade-border);border-radius:var(--radius-lg);">
-          <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự Phồn thể ⟷ Pinyin!</div>
-          <div style="font-size:14px;color:var(--text-secondary);margin-bottom:14px;">
-            ⏱️ Thời gian: <b>${formatMMSS(ui.matchSeconds)}</b> • 🔥 Chuỗi Combo cao nhất: <b>x${ui.matchMaxCombo}</b> • 🎯 Độ chính xác: <b>${acc}%</b>
-          </div>
-          <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
-            <button onclick="App.initMatchGame()" class="btn btn-primary">🔄 Chơi lại (${totalPairs} cặp)</button>
-            <button onclick="App.setMatchDifficulty(6)" class="btn btn-outline">6 cặp</button>
-            <button onclick="App.setMatchDifficulty(8)" class="btn btn-outline">8 cặp</button>
-            <button onclick="App.setMatchDifficulty(10)" class="btn btn-outline">10 cặp</button>
-          </div>
-        </div>`;
-      return;
-    }
-
-    board.innerHTML = ui.matchCards
-      .map((c, idx) => {
-        const done = ui.matchMatched.has(idx);
-        const picked = ui.matchFirstIdx === idx;
-        const isWrong = ui.matchWrongPair.includes(idx);
-        const stateCls = done
-          ? "is-matched"
-          : isWrong
-          ? "is-wrong"
-          : picked
-          ? "is-picked"
-          : "";
-        return `
-        <button onclick="App.pickMatchCard(${idx})" ${done ? "disabled" : ""} class="match-card-btn ${stateCls}">
-          <div class="${c.type === "hz" ? "hanzi" : ""}" style="font-size:${
-          c.type === "hz" ? "26px" : "17px"
-        };font-weight:${c.type === "hz" ? "900" : "800"};color:${
-          c.type === "py" && !picked && !done ? "var(--primary)" : "inherit"
-        };">${c.label}</div>
-        </button>`;
-      })
-      .join("");
-  }
-
-  function pickMatchCard(idx) {
-    if (ui.matchMatched.has(idx) || ui.matchFirstIdx === idx) return;
-    if (ui.matchWrongPair.length > 0) {
-      ui.matchWrongPair = [];
-    }
-    const card = ui.matchCards[idx];
-    if (card.type === "hz") Voice.speak(card.hz);
-    else Voice.playEffect("pop");
-
-    if (ui.matchFirstIdx === null) {
-      ui.matchFirstIdx = idx;
-      renderMatchBoard();
-      return;
-    }
-
-    const firstIdx = ui.matchFirstIdx;
-    const first = ui.matchCards[firstIdx];
-    ui.matchFirstIdx = null;
-    ui.matchMoves++;
-
-    if (first.id === card.id && first.type !== card.type) {
-      ui.matchCombo++;
-      if (ui.matchCombo > ui.matchMaxCombo) {
-        ui.matchMaxCombo = ui.matchCombo;
-      }
-      Voice.playEffect("win");
-      Voice.speak(card.hz);
-      ui.matchMatched.add(firstIdx);
-      ui.matchMatched.add(idx);
-      Store.state.stats.quizRight++;
-      Store.state.stats.quizTotal++;
-      renderMatchBoard();
-    } else {
-      ui.matchCombo = 0;
-      Voice.playEffect("wrong");
-      Store.state.stats.quizTotal++;
-      ui.matchWrongPair = [firstIdx, idx];
-      renderMatchBoard();
-      setTimeout(() => {
-        ui.matchWrongPair = [];
-        renderMatchBoard();
-      }, 420);
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // 4B. Tone & Pinyin Test (Bài kiểm tra Thanh điệu & Pinyin)
-  // --------------------------------------------------------------------------
-  function getToneSequenceLabel(pyStr) {
-    const syllables = (pyStr || "").trim().split(/\s+/);
-    const labels = syllables.map((s) => {
-      const t = DB.detectToneNumber(s);
-      return t === 1 ? "T1 ˉ" : t === 2 ? "T2 ˊ" : t === 3 ? "T3 ˇ" : t === 4 ? "T4 ˋ" : "T0 ·";
-    });
-    return labels.join(" + ");
-  }
-
-  function setToneQuizMode(mode) {
-    Voice.playEffect("pop");
-    ui.toneQuizMode = mode;
-    ["word", "listen", "sandhi"].forEach((m) => {
-      el("tmode-" + m)?.classList.toggle("active", m === mode);
-    });
-    nextToneQuiz();
-  }
-
-  function nextToneQuiz() {
-    ui.toneQuizAnswered = false;
-    if (ui.toneQuizMode === "sandhi") {
-      const list = DB.SANDHI_QUIZ_DB;
-      const raw = list[ui.sandhiQuizIdx % list.length];
-      ui.sandhiQuizIdx = (ui.sandhiQuizIdx + 1) % list.length;
-      const correctOpt = raw.options[raw.correctIdx];
-      const shuffledOpts = shuffle(raw.options);
-      ui.toneQuizItem = {
-        mode: "sandhi",
-        hz: raw.hz,
-        vi: raw.vi,
-        basePy: raw.basePy,
-        correctOpt,
-        options: shuffledOpts,
-        explanation: raw.rule
+  function startClfQuiz() {
+    const eligible = DB.CLASSIFIERS_30.filter((c) => c.phrases && c.phrases.length);
+    const picked = shuffle(eligible).slice(0, 8);
+    const items = picked.map((c) => {
+      const mainChar = c.hz.split("/")[0].trim();
+      const phrase = c.phrases[0];
+      const blanked = phrase.zh.includes(mainChar)
+        ? phrase.zh.replace(mainChar, " [ ___ ] ")
+        : `${phrase.zh} (chọn lượng từ đúng)`;
+      const wrongs = shuffle(DB.CLASSIFIERS_30.filter((x) => x.id !== c.id)).slice(0, 3);
+      return {
+        target: c,
+        phrase,
+        blanked,
+        opts: shuffle([c, ...wrongs]),
+        chosenId: null
       };
-      renderToneQuiz();
-      return;
-    }
-
-    const pool = Store.getVocab();
-    if (!pool.length) return;
-    const word = pool[Math.floor(Math.random() * pool.length)];
-    const distractors = DB.makePinyinToneDistractors(word.py);
-    const options = shuffle([word.py, ...distractors]);
-    const toneAnalysis = DB.analyzeSentenceTones(word.hz);
-    const charBreakdown = toneAnalysis.items
-      .map(
-        (it) =>
-          `『${it.ch}』(${it.py} • ${TONE_CONTOUR_LABELS[it.baseTone] || "T0 ·"})`
-      )
-      .join(" + ");
-
-    ui.toneQuizItem = {
-      mode: ui.toneQuizMode,
-      wordId: word.id,
-      hz: word.hz,
-      py: word.py,
-      hv: word.hv || "",
-      vi: word.vi,
-      correctOpt: word.py,
-      options,
-      explanation: `${word.hz} (${word.py}) [${word.hv || ""}] — "${word.vi}": ${charBreakdown}`
-    };
-
-    renderToneQuiz();
-    if (ui.toneQuizMode === "listen") {
-      Voice.speak(word.hz);
-    }
-  }
-
-  function renderToneQuiz() {
-    const q = ui.toneQuizItem;
-    if (!q) return;
-
-    ["word", "listen", "sandhi"].forEach((m) => {
-      el("tmode-" + m)?.classList.toggle("active", m === ui.toneQuizMode);
     });
-
-    if (el("tq-score")) {
-      el("tq-score").textContent = `Đúng ${ui.toneQuizRight} / ${ui.toneQuizTotal}`;
-    }
-    if (el("tq-combo")) {
-      el("tq-combo").textContent = `🔥 Chuỗi: ${ui.toneQuizCombo}`;
-    }
-
-    const labelEl = el("tq-prompt-label");
-    const hzEl = el("tq-hanzi");
-    const hintEl = el("tq-sub-hint");
-
-    if (q.mode === "sandhi") {
-      if (labelEl) {
-        labelEl.textContent = "QUY TẮC BIẾN ĐIỆU (TONE SANDHI): KHI NÓI THỰC TẾ, TỪ SAU ĐỌC NHƯ THẾ NÀO?";
-      }
-      if (hzEl) hzEl.textContent = q.hz;
-      if (hintEl) {
-        hintEl.textContent = `Thanh gốc từng chữ: ${q.basePy} • Nghĩa: "${q.vi}"`;
-      }
-    } else if (q.mode === "listen") {
-      if (labelEl) {
-        labelEl.textContent = "🎧 NGHE PHÁT ÂM ĐÀI LOAN (zh-TW) VÀ CHỌN ĐÚNG PINYIN & THANH ĐIỆU";
-      }
-      if (hzEl) {
-        hzEl.textContent = ui.toneQuizAnswered ? q.hz : "🎧 ？？？";
-      }
-      if (hintEl) {
-        hintEl.textContent = ui.toneQuizAnswered
-          ? `Nghĩa: "${q.vi}" [${q.hv}]`
-          : `Bấm nút Nghe giọng Nữ / Nam bên dưới để nghe lại • Gợi ý nghĩa: "${q.vi}"`;
-      }
-    } else {
-      if (labelEl) {
-        labelEl.textContent = "CHỌN PINYIN & DẤU THANH ĐIỆU CHÍNH XÁC CHO TỪ HÁN TỰ PHỒN THỂ SAU";
-      }
-      if (hzEl) hzEl.textContent = q.hz;
-      if (hintEl) {
-        hintEl.textContent = `Nghĩa: "${q.vi}" • Âm Hán-Việt: [${q.hv || "—"}]`;
-      }
-    }
-
-    if (el("tq-feedback") && !ui.toneQuizAnswered) {
-      el("tq-feedback").classList.add("hidden");
-    }
-
-    const optWrap = el("tq-options");
-    if (optWrap) {
-      optWrap.innerHTML = q.options
-        .map((opt, idx) => {
-          const toneSeq = q.mode === "sandhi" ? "" : getToneSequenceLabel(opt);
-          return `
-          <button onclick="App.answerToneQuiz(${idx})" class="vocab-row" style="padding:14px 16px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;">
-            <span style="font-size:16px;font-weight:800;color:var(--primary);">${idx + 1}. ${opt}</span>
-            ${
-              toneSeq
-                ? `<span style="font-size:12px;color:var(--text-muted);font-weight:700;">Bản đồ thanh: ${toneSeq}</span>`
-                : ""
-            }
-          </button>`;
-        })
-        .join("");
-    }
+    st.clfQuiz = { idx: 0, score: 0, items, done: false };
   }
 
-  function answerToneQuiz(idx) {
-    const q = ui.toneQuizItem;
-    if (!q) return;
-    const chosen = q.options[idx];
-    const isCorrect = chosen === q.correctOpt;
-    ui.toneQuizAnswered = true;
-    ui.toneQuizTotal++;
-    Store.state.stats.quizTotal++;
-
-    const fb = el("tq-feedback");
-    if (fb) fb.classList.remove("hidden");
-
-    if (isCorrect) {
-      ui.toneQuizRight++;
-      ui.toneQuizCombo++;
-      Store.state.stats.quizRight++;
-      if (q.wordId) Store.setWordMastery(q.wordId, "easy");
-      Voice.playEffect("win");
-      Voice.speak(q.hz);
-      if (fb) {
-        fb.style.background = "var(--jade-soft)";
-        fb.style.borderColor = "var(--jade-border)";
-        fb.innerHTML = `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div>
-              <div style="font-weight:800;color:var(--jade);">✅ Chính xác! (Chuỗi đúng: 🔥 x${ui.toneQuizCombo})</div>
-              <div style="font-size:13px;margin-top:3px;">${q.explanation}</div>
+  function buildClfListHTML() {
+    const q = stripToneSearch((st.clfQuery || "").trim());
+    const list = DB.CLASSIFIERS_30.filter((c) => {
+      if (st.clfFilter !== "all" && c.type !== st.clfFilter) return false;
+      if (!q) return true;
+      return (
+        c.hz.includes(st.clfQuery) ||
+        stripToneSearch(c.py).includes(q) ||
+        stripToneSearch(c.hv).includes(q) ||
+        stripToneSearch(c.vi).includes(q) ||
+        stripToneSearch(c.usage).includes(q)
+      );
+    });
+    return `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;">
+        ${list
+          .map(
+            (c) => `
+            <div class="card" style="padding:16px 18px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <div style="display:flex;align-items:baseline;gap:8px;">
+                  <span class="hanzi" style="font-size:32px;font-weight:900;color:var(--primary);line-height:1;">${esc(fmt(c.hz))}</span>
+                  <span style="font-size:14px;font-weight:800;">${esc(c.py)}</span>
+                  <span class="tag">${esc(c.hv)}</span>
+                </div>
+                <span class="tag ${c.type === "noun" ? "tag-ocean" : "tag-amber"}">${c.type === "noun" ? "Danh lượng từ" : "Động lượng từ"}</span>
+              </div>
+              <div style="font-size:14px;font-weight:800;">${esc(c.vi)}</div>
+              <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;">${esc(c.usage)}</div>
+              <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;">
+                ${c.phrases
+                  .map(
+                    (p) => `
+                    <button onclick="VoiceService.speak('${escJs(p.zh)}')" class="card-compact" style="background:var(--bg-subtle);padding:7px 10px;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                      <span><strong class="hanzi">${esc(fmt(p.zh))}</strong> <span style="font-size:12px;color:var(--primary);">${esc(p.py)}</span> — <span style="font-size:12px;color:var(--text-secondary);">${esc(p.vi)}</span></span>
+                      <span>🔊</span>
+                    </button>
+                  `
+                  )
+                  .join("")}
+              </div>
             </div>
-            <button onclick="App.nextToneQuiz()" class="btn btn-sm btn-jade">Câu tiếp theo ➔</button>
-          </div>`;
-      }
-    } else {
-      ui.toneQuizCombo = 0;
-      if (q.wordId) Store.setWordMastery(q.wordId, "hard");
-      Voice.playEffect("wrong");
-      Voice.speak(q.hz);
-      if (fb) {
-        fb.style.background = "var(--primary-soft)";
-        fb.style.borderColor = "var(--primary)";
-        fb.innerHTML = `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div>
-              <div style="font-weight:800;color:var(--primary-text);">❌ Chưa chuẩn dấu thanh! Đáp án đúng là: <b>${q.correctOpt}</b></div>
-              <div style="font-size:13px;margin-top:3px;">${q.explanation}</div>
-            </div>
-            <button onclick="App.nextToneQuiz()" class="btn btn-sm btn-outline">Câu tiếp theo ➔</button>
-          </div>`;
-      }
-    }
-    renderToneQuiz();
+          `
+          )
+          .join("")}
+      </div>
+    `;
   }
 
-  function speakToneQuizItem(gender, slow) {
-    const q = ui.toneQuizItem;
-    if (!q) return;
-    Voice.speak(q.hz, gender, slow ? 0.7 : undefined);
-  }
-
-  function renderDetectiveQuestion() {
-    const list = Store.getDetective();
-    if (!list.length) return;
-    if (ui.detectiveIdx >= list.length) ui.detectiveIdx = 0;
-    const item = list[ui.detectiveIdx];
-
-    if (el("det-tag")) el("det-tag").textContent = `Bài ${item.lesson} (Phần ${item.part}) • Câu ${ui.detectiveIdx + 1}/${list.length}`;
-    if (el("det-wrong-zh")) el("det-wrong-zh").textContent = item.wrongZh;
-    if (el("det-feedback")) el("det-feedback").classList.add("hidden");
-
-    const optWrap = el("det-options");
-    if (optWrap) {
-      optWrap.innerHTML = item.options
-        .map(
-          (opt, idx) => `
-        <button onclick="App.checkDetective(${idx})" class="vocab-row" style="padding:13px 16px;font-weight:600;">
-          <span>${idx + 1}. ${opt}</span>
-        </button>`
-        )
-        .join("");
-    }
-  }
-
-  function checkDetective(idx) {
-    const list = Store.getDetective();
-    const item = list[ui.detectiveIdx];
-    if (!item) return;
-    const fb = el("det-feedback");
-    if (!fb) return;
-    fb.classList.remove("hidden");
-    Store.state.stats.quizTotal++;
-
-    if (idx === item.correctIdx) {
-      Store.state.stats.quizRight++;
-      Voice.playEffect("win");
-      Voice.speak(item.correctZh);
-      fb.style.background = "var(--jade-soft)";
-      fb.style.borderColor = "var(--jade-border)";
-      fb.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-          <div>
-            <div style="font-weight:800;color:var(--jade);">✅ Chính xác! Câu chuẩn Phồn thể là:</div>
-            <div class="hanzi" style="font-size:20px;font-weight:900;margin-top:2px;">${item.correctZh}</div>
-            <div style="font-size:13px;color:var(--text-secondary);">${item.py}</div>
+  function buildClfQuizHTML() {
+    if (!st.clfQuiz) startClfQuiz();
+    const qz = st.clfQuiz;
+    if (qz.done) {
+      return `
+        <div class="card" style="text-align:center;padding:28px;">
+          <div style="font-size:42px;margin-bottom:6px;">🎯</div>
+          <h2 style="font-size:21px;font-weight:900;">Hoàn thành Mini-Quiz Lượng Từ!</h2>
+          <div style="font-size:30px;font-weight:900;color:var(--jade);margin:8px 0;">${qz.score} / ${qz.items.length} câu đúng</div>
+          <div style="display:flex;justify-content:center;gap:10px;">
+            <button onclick="App.restartClfQuiz()" class="btn btn-primary">🔄 Làm lại lượt mới</button>
+            <button onclick="App.toggleClfQuiz(false)" class="btn btn-outline">⬅ Xem lại 30 lượng từ</button>
           </div>
-          <button onclick="App.nextDetective()" class="btn btn-sm btn-jade">Câu tiếp theo ➔</button>
-        </div>`;
-    } else {
-      Voice.playEffect("wrong");
-      fb.style.background = "var(--primary-soft)";
-      fb.style.borderColor = "var(--primary)";
-      fb.innerHTML = `<div style="font-weight:800;color:var(--primary-text);">❌ Chưa đúng điểm sai ngữ pháp. Hãy xem lại cấu trúc câu rồi chọn lại!</div>`;
+        </div>
+      `;
     }
-  }
-
-  function nextDetective() {
-    const list = Store.getDetective();
-    ui.detectiveIdx = (ui.detectiveIdx + 1) % list.length;
-    renderDetectiveQuestion();
-  }
-
-  function nextQuickQuiz() {
-    const pool = Store.getVocab();
-    if (!pool.length) return;
-    ui.quizItem = pool[Math.floor(Math.random() * pool.length)];
-    const distractors = shuffle(DB.VOCAB_DB.filter((v) => v.id !== ui.quizItem.id))
-      .slice(0, 3)
-      .map((v) => v.vi);
-    ui.quizOptions = shuffle([ui.quizItem.vi, ...distractors]);
-    renderQuickQuiz();
-  }
-
-  function renderQuickQuiz() {
-    const item = ui.quizItem;
-    if (!item) return;
-    if (el("qq-hanzi")) el("qq-hanzi").textContent = item.hz;
-    if (el("qq-pinyin")) el("qq-pinyin").textContent = `${item.py} • [${item.hv || ""}]`;
-    if (el("qq-score")) {
-      el("qq-score").textContent = `Đúng ${Store.state.stats.quizRight} / ${Store.state.stats.quizTotal} lượt`;
-    }
-    if (el("qq-feedback")) el("qq-feedback").classList.add("hidden");
-    const optWrap = el("qq-options");
-    if (optWrap) {
-      optWrap.innerHTML = ui.quizOptions
-        .map(
-          (opt, idx) => `
-        <button onclick="App.answerQuickQuiz(${idx})" class="vocab-row" style="padding:14px 16px;font-weight:700;">
-          <span>${idx + 1}. ${opt}</span>
-        </button>`
-        )
-        .join("");
-    }
-  }
-
-  function answerQuickQuiz(idx) {
-    const item = ui.quizItem;
-    if (!item) return;
-    const chosen = ui.quizOptions[idx];
-    const fb = el("qq-feedback");
-    Store.state.stats.quizTotal++;
-    if (chosen === item.vi) {
-      Store.state.stats.quizRight++;
-      Store.setWordMastery(item.id, "easy");
-      Voice.playEffect("win");
-      Voice.speak(item.hz);
-      if (fb) {
-        fb.classList.remove("hidden");
-        fb.style.background = "var(--jade-soft)";
-        fb.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-weight:800;color:var(--jade);">✅ Chính xác: ${item.hz} (${item.py}) = ${item.vi}</span>
-          <button onclick="App.nextQuickQuiz()" class="btn btn-sm btn-jade">Tiếp tục ➔</button>
-        </div>`;
-      }
-    } else {
-      Store.setWordMastery(item.id, "hard");
-      Voice.playEffect("wrong");
-      if (fb) {
-        fb.classList.remove("hidden");
-        fb.style.background = "var(--primary-soft)";
-        fb.innerHTML = `<span style="font-weight:800;color:var(--primary-text);">❌ Chưa đúng — từ này đã được tự động thêm vào danh sách "Từ khó ⭐" để ôn lại!</span>`;
-      }
-    }
-    if (el("qq-score")) {
-      el("qq-score").textContent = `Đúng ${Store.state.stats.quizRight} / ${Store.state.stats.quizTotal} lượt`;
-    }
-  }
-
-  function renderProgressDashboard() {
-    const s = Store.state.stats;
-    const counts = Store.getMasteryCounts();
-    const avgSpk = s.speakScores.length
-      ? Math.round(s.speakScores.reduce((a, b) => a + b, 0) / s.speakScores.length)
-      : 0;
-    const acc = s.quizTotal ? Math.round((s.quizRight / s.quizTotal) * 100) : 100;
-
-    if (el("prog-vocab-count")) el("prog-vocab-count").textContent = `${counts.easy}/${counts.total} thuộc`;
-    if (el("prog-sent-count")) el("prog-sent-count").textContent = `${s.sentencesDone} câu`;
-    if (el("prog-speak-avg")) el("prog-speak-avg").textContent = s.speakScores.length ? `${avgSpk}%` : "Chưa thu";
-    if (el("prog-quiz-acc")) el("prog-quiz-acc").textContent = `${acc}%`;
-  }
-
-  // ==========================================================================
-  // MODALS: Scope Filter & 5-Day Comeback Mission
-  // ==========================================================================
-  function openScopeModal() {
-    Voice.playEffect("pop");
-    renderScopeModal();
-    el("modal-scope")?.classList.remove("hidden");
-  }
-
-  function closeScopeModal() {
-    el("modal-scope")?.classList.add("hidden");
-  }
-
-  function renderScopeModal() {
-    const lGrid = el("scope-lessons-grid");
-    if (lGrid) {
-      lGrid.innerHTML = DB.LESSONS_META.map((m) => {
-        const active = Store.state.activeLessons.includes(m.id);
-        return `
-        <div class="card-compact" style="border-color:${active ? "var(--primary)" : "var(--border)"};background:${
-          active ? "var(--primary-soft)" : "var(--surface)"
-        };">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <label style="display:flex;align-items:center;gap:8px;font-weight:800;cursor:pointer;">
-              <input type="checkbox" ${active ? "checked" : ""} onchange="App.handleToggleLesson(${m.id})" />
-              <span>${m.titleVi}</span>
-            </label>
-            <button onclick="App.handleOnlyLesson(${m.id})" class="tag">Chỉ học bài này</button>
-          </div>
-          <div class="hanzi" style="font-size:13px;font-weight:700;color:var(--primary-text);margin-top:4px;">${m.titleZh}</div>
-          <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${m.goal}</div>
-        </div>`;
-      }).join("");
-    }
-
-    ["ALL", 1, 2].forEach((p) => {
-      el("scope-part-" + p)?.classList.toggle("active", Store.state.activePart === p);
-    });
-
-    ["female", "male", "duet"].forEach((g) => {
-      el("voice-opt-" + g)?.classList.toggle("active", Store.state.voiceGender === g);
-    });
-    [0.8, 1.0, 1.15].forEach((r) => {
-      el("rate-opt-" + String(r).replace(".", "_"))?.classList.toggle("active", Store.state.voiceRate === r);
-    });
-
-    const wordsInLessons = DB.VOCAB_DB.filter(
-      (v) =>
-        Store.state.activeLessons.includes(v.lesson) &&
-        (Store.state.activePart === "ALL" || v.part === Store.state.activePart)
-    );
-    const wGrid = el("scope-words-grid");
-    if (wGrid) {
-      wGrid.innerHTML = wordsInLessons
-        .map((w) => {
-          const enabled = !Store.state.disabledWordIds.has(w.id);
-          return `
-          <button onclick="App.handleToggleWord('${w.id}')" class="pill-btn ${enabled ? "pill-primary" : ""}" style="opacity:${
-            enabled ? "1" : "0.45"
-          };">
-            <span>${enabled ? "✓" : "+"}</span>
-            <span class="hanzi" style="font-weight:800;">${w.hz}</span>
-            <span>(${w.vi})</span>
-          </button>`;
-        })
-        .join("");
-    }
-  }
-
-  function handleToggleLesson(id) {
-    Store.toggleLesson(id);
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function handleOnlyLesson(id) {
-    Store.setOnlyLesson(id);
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function handleSelectAllLessons() {
-    Store.setAllLessons();
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function handlePartFilter(part) {
-    Store.setPartFilter(part);
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function handleToggleWord(wordId) {
-    Store.toggleWordId(wordId);
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function handleSetAllWords(enabled) {
-    Store.setAllWordsInScope(enabled);
-    renderScopeModal();
-    refreshAll();
-  }
-
-  function openComebackModal() {
-    Voice.playEffect("pop");
-    renderComebackModal();
-    el("modal-comeback")?.classList.remove("hidden");
-  }
-
-  function closeComebackModal() {
-    el("modal-comeback")?.classList.add("hidden");
-  }
-
-  function renderComebackModal() {
-    const listEl = el("comeback-task-list");
-    if (listEl) {
-      listEl.innerHTML = Store.state.comebackTasks
-        .map(
-          (t) => `
-        <div class="vocab-row" style="background:${t.done ? "var(--jade-soft)" : "var(--surface)"};">
-          <span style="font-weight:700;">${t.done ? "✅" : "⬜"} ${t.label}</span>
-          <span class="tag ${t.done ? "tag-jade" : ""}">${t.done ? "Hoàn thành" : "Đang chờ"}</span>
-        </div>`
-        )
-        .join("");
-    }
-    updateFocusTimerUI();
-  }
-
-  function triggerInstantComeback() {
-    Store.state.comebackTasks.forEach((t) => (t.done = true));
-    Store.state.comebackBroken = true;
-    Voice.playEffect("win");
-    Voice.speak("太棒了！歡迎你回來學繁體中文！我們馬上開始吧！");
-    if (!Store.state.stats.focusRunning) toggleFocusTimer();
-    renderComebackModal();
-    syncTopBar();
-  }
-
-  function toggleFocusTimer() {
-    Store.state.stats.focusRunning = !Store.state.stats.focusRunning;
-    if (ui.focusInterval) {
-      clearInterval(ui.focusInterval);
-      ui.focusInterval = null;
-    }
-    if (Store.state.stats.focusRunning) {
-      ui.focusInterval = setInterval(() => {
-        if (Store.state.stats.focusSeconds > 0) {
-          Store.state.stats.focusSeconds--;
-          updateFocusTimerUI();
-        } else {
-          Store.state.stats.focusRunning = false;
-          clearInterval(ui.focusInterval);
-          Voice.playEffect("win");
+    const cur = qz.items[qz.idx];
+    return `
+      <div class="card" style="max-width:640px;margin:0 auto;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:12px;">
+          <span class="tag tag-primary">Câu ${qz.idx + 1} / ${qz.items.length}</span>
+          <span class="tag tag-jade">Đúng: ${qz.score}</span>
+        </div>
+        <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:20px;margin-bottom:14px;">
+          <div style="font-size:12px;font-weight:800;color:var(--text-muted);text-transform:uppercase;">Chọn lượng từ thích hợp điền vào chỗ trống</div>
+          <div class="hanzi" style="font-size:34px;font-weight:900;margin:10px 0;">${esc(fmt(cur.blanked))}</div>
+          <div style="font-size:14px;font-weight:700;color:var(--text-secondary);">Nghĩa: "${esc(cur.phrase.vi)}"</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          ${cur.opts
+            .map((opt) => {
+              let cls = "";
+              if (cur.chosenId) {
+                if (opt.id === cur.target.id) cls = "is-correct";
+                else if (opt.id === cur.chosenId) cls = "is-wrong";
+              }
+              return `
+                <button onclick="App.answerClfQuiz('${escJs(opt.id)}')" ${cur.chosenId ? "disabled" : ""} class="choice-row ${cls}" style="justify-content:center;">
+                  <span class="hanzi" style="font-size:26px;font-weight:900;">${esc(fmt(opt.hz))}</span>
+                  <span style="font-size:13.5px;color:var(--primary);font-weight:700;">${esc(opt.py)}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+        ${
+          cur.chosenId
+            ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);gap:10px;flex-wrap:wrap;">
+                <span style="font-size:13px;">✅ Cụm chuẩn: <strong class="hanzi">${esc(fmt(cur.phrase.zh))}</strong> (${esc(cur.phrase.py)})</span>
+                <button onclick="App.nextClfQuiz()" class="btn btn-primary">${qz.idx + 1 >= qz.items.length ? "Xem điểm ➔" : "Câu tiếp ➔"}</button>
+              </div>`
+            : ""
         }
-      }, 1000);
-    }
-    updateFocusTimerUI();
+      </div>
+    `;
   }
 
-  function updateFocusTimerUI() {
-    const sec = Store.state.stats.focusSeconds;
-    const m = String(Math.floor(sec / 60)).padStart(2, "0");
-    const s = String(sec % 60).padStart(2, "0");
-    if (el("focus-timer-display")) el("focus-timer-display").textContent = `${m}:${s}`;
-    if (el("focus-timer-btn")) {
-      el("focus-timer-btn").textContent = Store.state.stats.focusRunning
-        ? "⏸ Tạm dừng"
-        : "▶️ Bắt đầu 15 phút tập trung";
-    }
+  function renderClassifiers(main) {
+    main.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1><span class="hanzi">個</span> 30 Lượng Từ Tiếng Trung Phồn Thể Thông Dụng (量詞)</h1>
+          <p>Công thức vàng: <strong>Số từ / Đại từ chỉ định (這/那/幾) + Lượng từ + Danh từ</strong> — lưu ý đặc thù Đài Loan (一支手機, 一顆鳳梨, 一間咖啡店).</p>
+        </div>
+        <button onclick="App.toggleClfQuiz(!${st.clfQuizActive})" class="btn ${st.clfQuizActive ? "btn-outline" : "btn-primary"}">
+          ${st.clfQuizActive ? "📖 Quay lại danh sách 30 lượng từ" : "🎯 Mini-Quiz chọn lượng từ"}
+        </button>
+      </div>
+
+      ${
+        st.clfQuizActive
+          ? buildClfQuizHTML()
+          : `
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+              <div class="segmented">
+                <button onclick="App.setClfFilter('all')" class="seg-btn ${st.clfFilter === "all" ? "active" : ""}">Tất cả (${DB.CLASSIFIERS_30.length})</button>
+                <button onclick="App.setClfFilter('noun')" class="seg-btn ${st.clfFilter === "noun" ? "active" : ""}">Danh lượng từ (${DB.CLASSIFIERS_30.filter((c) => c.type === "noun").length})</button>
+                <button onclick="App.setClfFilter('verb')" class="seg-btn ${st.clfFilter === "verb" ? "active" : ""}">Động lượng từ (${DB.CLASSIFIERS_30.filter((c) => c.type === "verb").length})</button>
+              </div>
+              <input type="text" value="${esc(st.clfQuery)}" oninput="App.onClfSearch(this.value)" class="input-field" style="max-width:300px;" placeholder="🔍 Tìm lượng từ (VD: ly, sách, 张, 次)..." />
+            </div>
+            <div id="clf-list-body">${buildClfListHTML()}</div>
+          `
+      }
+    `;
   }
 
-  // Global Keyboard Shortcuts for faster studying
-  function bindKeyboardShortcuts() {
-    window.addEventListener("keydown", (e) => {
-      const tag = (e.target && e.target.tagName) || "";
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+  function setClfFilter(f) { st.clfFilter = f; renderCurrentView(); }
+  function onClfSearch(val) {
+    st.clfQuery = val || "";
+    const body = el("clf-list-body");
+    if (body) body.innerHTML = buildClfListHTML();
+  }
+  function toggleClfQuiz(active) {
+    st.clfQuizActive = !!active;
+    if (st.clfQuizActive) startClfQuiz();
+    renderCurrentView();
+  }
+  function answerClfQuiz(optId) {
+    const qz = st.clfQuiz;
+    if (!qz) return;
+    const cur = qz.items[qz.idx];
+    if (cur.chosenId) return;
+    cur.chosenId = optId;
+    const ok = optId === cur.target.id;
+    if (ok) {
+      qz.score++;
+      Voice.playEffect("win");
+      Voice.speak(cur.phrase.zh);
+      Store.recordActivity(1, 2);
+    } else {
+      Voice.playEffect("wrong");
+    }
+    syncTopBar();
+    renderCurrentView();
+  }
+  function nextClfQuiz() {
+    const qz = st.clfQuiz;
+    if (!qz) return;
+    if (qz.idx + 1 >= qz.items.length) {
+      qz.done = true;
+      Voice.playEffect("complete");
+    } else {
+      qz.idx++;
+    }
+    renderCurrentView();
+  }
+  function restartClfQuiz() { startClfQuiz(); renderCurrentView(); }
 
-      if (e.code === "Space") {
-        e.preventDefault();
-        if (ui.currentStep === "vocab") speakCurrentVocab();
-        else if (ui.currentStep === "sentence") speakCurrentSentence();
-        else if (ui.currentStep === "speak") speakTargetAudio();
-      } else if (e.key === "ArrowRight") {
-        if (ui.currentStep === "vocab") stepVocab(1);
-        else if (ui.currentStep === "sentence") stepSentence(1);
-        else if (ui.currentStep === "speak") stepSpeak(1);
-      } else if (e.key === "ArrowLeft") {
-        if (ui.currentStep === "vocab") stepVocab(-1);
-        else if (ui.currentStep === "sentence") stepSentence(-1);
-        else if (ui.currentStep === "speak") stepSpeak(-1);
-      } else if ((e.key === "r" || e.key === "R") && ui.currentStep === "speak") {
-        e.preventDefault();
-        toggleMic();
+  // ==========================================================================
+  // MODALS: 3 EXAMPLES + ETYMOLOGY, NOTEBOOK SAVE
+  // ==========================================================================
+  function closeModal(modalId) {
+    const m = el(modalId);
+    if (m) m.classList.add("hidden");
+  }
+
+  function openExamplesModal(queryStr) {
+    const data = DB.getThreeExamplesFor(queryStr);
+    if (!data.query) return;
+    Voice.playEffect("pop");
+
+    const hzEl = el("exm-query-hanzi");
+    const subEl = el("exm-query-sub");
+    const etyEl = el("exm-etymology");
+    const compEl = el("exm-compounds");
+    const listEl = el("exm-examples-list");
+
+    const exactWord = DB.ALL_WORDS.find((w) => w.hz === data.query);
+    if (hzEl) hzEl.textContent = fmt(data.query);
+    if (subEl) {
+      subEl.innerHTML = exactWord
+        ? `<strong>${esc(exactWord.py)}</strong> • [${esc(exactWord.hv || "—")}] — ${esc(exactWord.vi)}`
+        : `Pinyin: <strong>${esc(DB.generateSentencePinyin(data.query))}</strong>`;
+    }
+
+    const etyNotes = DB.getWordEtymology(data.query);
+    if (etyEl) {
+      etyEl.innerHTML = `<strong>🧩 Chiết tự &amp; Mẹo nhớ Phồn thể:</strong><ul style="margin:6px 0 0 18px;">${etyNotes
+        .map((n) => `<li>${esc(n)}</li>`)
+        .join("")}</ul>`;
+    }
+
+    if (compEl) {
+      compEl.innerHTML = data.compounds.length
+        ? data.compounds
+            .map(
+              (c) =>
+                `<button onclick="VoiceService.speak('${escJs(c.hz)}')" class="pill-btn"><span class="hanzi" style="font-weight:800;">${esc(fmt(c.hz))}</span> <span style="font-size:11.5px;color:var(--text-muted);">${esc(c.vi)}</span></button>`
+            )
+            .join("")
+        : `<span style="font-size:12.5px;color:var(--text-muted);">Chưa có từ ghép khác trong 6 sách.</span>`;
+    }
+
+    if (listEl) {
+      listEl.innerHTML = data.examples
+        .map(
+          (ex, idx) => `
+          <div class="card-compact" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div>
+              <span class="tag tag-ocean" style="margin-bottom:4px;">VD ${idx + 1} • ${esc(ex.level)}</span>
+              <div class="hanzi" style="font-size:16.5px;font-weight:800;">${esc(fmt(ex.zh))}</div>
+              <div style="font-size:12.5px;color:var(--primary);font-weight:600;">${esc(ex.py)}</div>
+              <div style="font-size:13px;color:var(--text-secondary);">${esc(ex.vi)}</div>
+            </div>
+            <button onclick="VoiceService.speak('${escJs(ex.zh)}')" class="btn btn-sm btn-outline">🔊</button>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    const modal = el("modal-examples");
+    if (modal) modal.classList.remove("hidden");
+  }
+
+  function renderNotebookModalList() {
+    const wordId = st.notebookModalWordId;
+    const listEl = el("nbm-list");
+    if (!listEl || !wordId) return;
+    listEl.innerHTML = Store.state.notebooks
+      .map((nb) => {
+        const has = nb.wordIds.includes(wordId);
+        return `
+          <button onclick="App.toggleNotebookWord('${escJs(nb.id)}')" class="choice-row ${has ? "is-correct" : ""}" style="justify-content:space-between;">
+            <span>📒 ${esc(nb.name)} <small style="color:var(--text-muted);">(${nb.wordIds.length} từ)</small></span>
+            <strong>${has ? "✓ Đã lưu" : "+ Lưu"}</strong>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function openNotebookModal(wordId) {
+    const w = DB.WORD_BY_ID[wordId];
+    if (!w) return;
+    st.notebookModalWordId = wordId;
+    const lbl = el("nbm-word-label");
+    if (lbl) lbl.innerHTML = `<strong class="hanzi">${esc(fmt(w.hz))}</strong> (${esc(w.py)}) — ${esc(w.vi)}`;
+    renderNotebookModalList();
+    const modal = el("modal-notebook");
+    if (modal) modal.classList.remove("hidden");
+  }
+
+  function toggleNotebookWord(nbId) {
+    if (!st.notebookModalWordId) return;
+    Store.toggleWordInNotebook(nbId, st.notebookModalWordId);
+    Voice.playEffect("pop");
+    renderNotebookModalList();
+    if (st.view === "practice" || st.view === "dictionary") renderCurrentView();
+  }
+
+  function createNotebookFromModal() {
+    const inp = el("nbm-new-name");
+    if (!inp) return;
+    const nb = Store.createNotebook(inp.value);
+    if (!nb) return;
+    if (st.notebookModalWordId) Store.toggleWordInNotebook(nb.id, st.notebookModalWordId);
+    inp.value = "";
+    Voice.playEffect("win");
+    renderNotebookModalList();
+    if (st.view === "practice" || st.view === "dictionary") renderCurrentView();
+  }
+
+  // ==========================================================================
+  // INITIALIZATION & GLOBAL KEYBOARD SHORTCUTS
+  // ==========================================================================
+  function init() {
+    applyTheme();
+    syncTopBar();
+    syncNavHighlight();
+    renderCurrentView();
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeModal("modal-examples");
+        closeModal("modal-tocfl-config");
+        closeModal("modal-notebook");
+        toggleMobileSidebar(false);
+        return;
+      }
+      if (st.view === "practice") {
+        Practice.handleKeydown(e);
       }
     });
   }
 
-  function init() {
-    syncTopBar();
-    bindKeyboardShortcuts();
-    setStep("vocab");
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
   }
 
   return {
-    init,
-    setStep,
+    go,
+    goPractice,
+    syncTopBar,
+    syncNavHighlight,
+    handleBookSelect,
+    handleLessonSelect,
+    openBookLesson,
+    openBookCatalog,
+    toggleScriptMode,
     cycleVoiceGender,
-    setVoiceOption,
     toggleTheme,
-    dismissComebackStrip,
-    setVocabSubMode,
-    setCardExampleFilter,
+    toggleMobileSidebar,
+    doCheckIn,
+    setBooksFilter,
+    selectCatalogBook,
+    setMemoryScope,
+    startDueFlashcards,
+    startDueMatch,
+    startHardWordsReview,
+    openExamConfig,
+    setExamCfg,
+    launchConfiguredExam,
+    playExamAudio,
+    selectExamOption,
+    stepExam,
+    jumpExamQ,
+    submitExam,
+    exitExam,
+    replayResultAudio,
+    updateCalcScore,
+    setCalcPreset,
+    setDictTab,
+    onDictSearch,
+    loadMoreDict,
+    setDictTocfl,
+    setDictTopic,
+    createNotebookFromPage,
+    deleteNotebookById,
+    studyNotebook,
+    studyTocflLevel,
+    studyLifeTopic,
+    setGramTab,
+    setGramFilter,
+    onGramSearch,
+    toggleSaveGrammar,
+    setRadTab,
+    selectRadical,
+    onRadSearch,
+    toggleMasteredRadical,
+    practiceWriteRadical,
+    stepRadical,
+    toggleRadGuide,
+    clearRadCanvas,
+    gradeRadCanvas,
+    answerRadQuiz,
+    nextRadQuiz,
+    restartRadQuiz,
+    setClfFilter,
+    onClfSearch,
+    toggleClfQuiz,
+    answerClfQuiz,
+    nextClfQuiz,
+    restartClfQuiz,
     openExamplesModal,
-    closeExamplesModal,
-    practiceExampleInSpeak,
-    setVocabFilter,
-    handleVocabSearch,
-    rateCurrentVocab,
-    toggleCurrentBookmark,
-    toggleMaskPinyin,
-    toggleMaskMeaning,
-    revealMaskedField,
-    toggleAutoPlayVocab,
-    selectWritingChar,
-    toggleWritingGuide,
-    clearWritingCanvas,
-    gradeWritingCanvas,
-    selectVocab,
-    stepVocab,
-    speakCurrentVocab,
-    speakCurrentVocabExample,
-    practiceSpeakCurrentVocab,
-    setSentenceSubMode,
-    giveV2ZNextTileHint,
-    pickV2ZTile,
-    removeV2ZTile,
-    resetV2Z,
-    checkV2ZAnswer,
-    checkZ2VChoice,
-    stepSentence,
-    speakCurrentSentence,
-    jumpToSpeakSentence,
-    setSpeakSubMode,
-    toggleCustomSpeakComposer,
-    pickSampleCustomSentence,
-    applyCustomSpeakSentence,
-    startShadowingPractice,
-    stepSpeak,
-    speakTargetAudio,
-    speakRoleplayPartner,
-    toggleMic,
-    handleSpeakInputLive,
-    runDemoSpeech,
-    toggleCharOverride,
-    evaluateCurrentSpeech,
-    setTestSubMode,
-    setMatchDifficulty,
-    initMatchGame,
-    pickMatchCard,
-    setToneQuizMode,
-    nextToneQuiz,
-    answerToneQuiz,
-    speakToneQuizItem,
-    checkDetective,
-    nextDetective,
-    nextQuickQuiz,
-    answerQuickQuiz,
-    openScopeModal,
-    closeScopeModal,
-    handleToggleLesson,
-    handleOnlyLesson,
-    handleSelectAllLessons,
-    handlePartFilter,
-    handleToggleWord,
-    handleSetAllWords,
-    openComebackModal,
-    closeComebackModal,
-    triggerInstantComeback,
-    toggleFocusTimer
+    openNotebookModal,
+    toggleNotebookWord,
+    createNotebookFromModal,
+    closeModal
   };
 })();
-
-window.addEventListener("DOMContentLoaded", () => {
-  window.App.init();
-});
