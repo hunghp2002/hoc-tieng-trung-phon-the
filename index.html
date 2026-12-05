@@ -108,7 +108,7 @@
           <button id="top-script-btn" onclick="App.toggleScriptMode()" class="pill-btn pill-primary" title="Chuyển nhanh Phồn thể (Đài Loan) / Giản thể">
             繁體 Phồn thể
           </button>
-          <button id="top-voice-btn" onclick="App.cycleVoiceGender()" class="pill-btn" title="Đổi giọng đọc zh-TW Nữ / Nam / Song thanh">
+          <button id="top-voice-btn" onclick="App.openVoiceModal()" class="pill-btn" title="Chọn giọng đọc Nữ / Nam / Song thanh & cài đặt giọng hệ thống">
             👩 Nữ (雅婷)
           </button>
           <button id="top-streak-btn" onclick="App.go('memory')" class="pill-btn pill-amber" title="Chuỗi ngày học & Điểm XP">
@@ -218,6 +218,25 @@
       </div>
     </div>
   </div>
+
+  <!-- ======================================================================
+       MODAL 4: VOICE ENGINE PICKER & MALE/FEMALE DIAGNOSTICS
+       ====================================================================== -->
+  <div id="modal-voice" class="modal-backdrop hidden" onclick="if(event.target===this) App.closeModal('modal-voice')">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size:17px;font-weight:800;">🔊 Cài đặt Giọng đọc Tiếng Trung (Nữ / Nam)</h3>
+          <div style="font-size:13px;color:var(--text-secondary);">Chọn chế độ đọc, tốc độ và gói giọng Nam/Nữ chuẩn trên thiết bị của bạn.</div>
+        </div>
+        <button onclick="App.closeModal('modal-voice')" class="btn btn-sm btn-subtle">Đóng ✕</button>
+      </div>
+      <div id="voice-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Non-intrusive Diagnostic Toast -->
+  <div id="app-toast" class="hidden" style="position:fixed;right:18px;bottom:74px;z-index:80;max-width:420px;background:var(--surface);border:1.5px solid var(--amber-border);box-shadow:var(--shadow-lg);border-radius:var(--radius-md);padding:12px 14px;font-size:13px;line-height:1.45;"></div>
 
   <!-- Modular Data & Services -->
   <script src="js/data/books_dangdai.js"></script>

@@ -33,6 +33,8 @@ window.AppStore = (function () {
     scriptMode: "tc", // "tc" (繁體 Phồn thể) | "sc" (简体 Giản thể)
     voiceGender: "female", // "female" | "male" | "duet"
     voiceRate: 1.0,
+    customFemaleVoiceURI: "",
+    customMaleVoiceURI: "",
     darkMode: false,
 
     // FSRS per-word memory map: id -> { rating: 'forgot'|'hard'|'good'|'easy', reps, intervalDays, nextDue, wrongCount, lastReviewed }
@@ -73,6 +75,8 @@ window.AppStore = (function () {
       if (p.scriptMode === "tc" || p.scriptMode === "sc") state.scriptMode = p.scriptMode;
       if (p.voiceGender) state.voiceGender = p.voiceGender;
       if (typeof p.voiceRate === "number") state.voiceRate = p.voiceRate;
+      if (typeof p.customFemaleVoiceURI === "string") state.customFemaleVoiceURI = p.customFemaleVoiceURI;
+      if (typeof p.customMaleVoiceURI === "string") state.customMaleVoiceURI = p.customMaleVoiceURI;
       if (typeof p.darkMode === "boolean") state.darkMode = p.darkMode;
       if (p.wordFSRS && typeof p.wordFSRS === "object") state.wordFSRS = p.wordFSRS;
       if (Array.isArray(p.notebooks) && p.notebooks.length) state.notebooks = p.notebooks;
@@ -98,6 +102,8 @@ window.AppStore = (function () {
           scriptMode: state.scriptMode,
           voiceGender: state.voiceGender,
           voiceRate: state.voiceRate,
+          customFemaleVoiceURI: state.customFemaleVoiceURI,
+          customMaleVoiceURI: state.customMaleVoiceURI,
           darkMode: state.darkMode,
           wordFSRS: state.wordFSRS,
           notebooks: state.notebooks,

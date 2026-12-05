@@ -2701,6 +2701,177 @@ window.App = (function () {
   }
 
   // ==========================================================================
+  // MODAL 4: VOICE SETTINGS, MALE/FEMALE PICKER & DIAGNOSTIC TOAST
+  // ==========================================================================
+  let toastTimer = null;
+
+  function hideToast() {
+    const t = el("app-toast");
+    if (t) t.classList.add("hidden");
+  }
+
+  function showToast(msg, withVoiceBtn) {
+    const t = el("app-toast");
+    if (!t) return;
+    t.innerHTML = `
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+        <div>
+          <strong style="color:var(--amber);">🔊 Lưu ý giọng đọc Nam</strong>
+          <div style="margin-top:3px;color:var(--text-secondary);">${esc(msg)}</div>
+          ${withVoiceBtn ? `<button onclick="App.hideToast(); App.openVoiceModal()" class="btn btn-sm btn-primary" style="margin-top:8px;">⚙️ Mở Cài đặt Giọng đọc</button>` : ""}
+        </div>
+        <button onclick="App.hideToast()" class="btn btn-sm btn-subtle">✕</button>
+      </div>
+    `;
+    t.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 9000);
+  }
+
+  function renderVoiceModalBody() {
+    const body = el("voice-modal-body");
+    if (!body) return;
+    const diag = Voice.getDiagnostics();
+    const curMode = Store.state.voiceGender || "female";
+    const curRate = Store.state.voiceRate || 1.0;
+
+    const voiceOptionsHtml = (selectedURI) => {
+      const autoOpt = `<option value="" ${!selectedURI ? "selected" : ""}>✨ Tự động chọn tốt nhất</option>`;
+      const list = diag.mandarinVoices
+        .map((v) => {
+          const badge =
+            v.genderHint === "male"
+              ? "👨 Nam"
+              : v.genderHint === "female"
+              ? "👩 Nữ"
+              : "🗣️ Trung tính";
+          const region = v.isTaiwan ? "Đài Loan" : v.lang || "Hoa Ngữ";
+          const src = v.localService ? "Máy" : "Online";
+          return `<option value="${esc(v.uri)}" ${selectedURI === v.uri ? "selected" : ""}>${badge} • ${esc(v.name)} (${esc(region)} / ${src})</option>`;
+        })
+        .join("");
+      return autoOpt + list;
+    };
+
+    const maleStatusColor =
+      diag.male.isRealGender
+        ? "var(--jade)"
+        : diag.male.quality === "local-pitch-shifted"
+        ? "var(--amber)"
+        : "var(--primary)";
+
+    const maleBanner =
+      !diag.male.isRealGender
+        ? `
+          <div class="card-compact" style="background:var(--amber-soft);border-color:var(--amber-border);font-size:12.5px;line-height:1.5;margin-top:10px;">
+            <strong style="color:var(--amber);">💡 Vì sao trình duyệt này chưa có giọng Nam thật?</strong><br />
+            ${
+              diag.male.quality === "local-pitch-shifted"
+                ? `Thiết bị hiện chưa cài gói giọng Nam tiếng Trung nên web đã tự động chọn giọng nội bộ <strong>${esc(diag.male.voice ? diag.male.voice.name : "")}</strong> và <strong>hạ trầm cao độ (pitch 0.45)</strong> để tạo giọng Nam.`
+                : `Trình duyệt Chrome mặc định chỉ tích hợp giọng <em>Google 國語（臺灣）</em> (giọng Nữ cloud — tự bỏ qua chỉnh trầm pitch) và chưa có giọng Nam hệ thống.`
+            }
+            <div style="margin-top:6px;">
+              👉 <strong>Cách có giọng Nam Đài Loan chuẩn AI miễn phí ngay lập tức:</strong> Mở trang này bằng <strong>Microsoft Edge</strong> (tích hợp sẵn giọng Nam Đài Loan <strong>Microsoft YunJhe Online Natural</strong> &amp; giọng Nữ <strong>HsiaoChen</strong>), hoặc tải thêm gói giọng <em>Chinese (Taiwan / Zhiwei)</em> / <em>Chinese (Kangkang)</em> trong cài đặt Speech của Windows/macOS.
+            </div>
+          </div>
+        `
+        : "";
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">1. Chế độ giọng mặc định khi bấm loa 🔊</label>
+          <div class="segmented" style="width:100%;">
+            <button onclick="App.setVoiceMode('female')" class="seg-btn ${curMode === "female" ? "active" : ""}" style="flex:1;">👩 Giọng Nữ</button>
+            <button onclick="App.setVoiceMode('male')" class="seg-btn ${curMode === "male" ? "active" : ""}" style="flex:1;">👨 Giọng Nam</button>
+            <button onclick="App.setVoiceMode('duet')" class="seg-btn ${curMode === "duet" ? "active" : ""}" style="flex:1;">👥 Song thanh</button>
+          </div>
+        </div>
+
+        <div>
+          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">2. Tốc độ đọc mặc định</label>
+          <div class="segmented" style="width:100%;">
+            ${[0.7, 0.85, 1.0, 1.15]
+              .map(
+                (r) =>
+                  `<button onclick="App.setVoiceRate(${r})" class="seg-btn ${Math.abs(curRate - r) < 0.03 ? "active" : ""}" style="flex:1;">${r}x</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13px;">👩 Giọng Nữ đang dùng</strong>
+            <button onclick="App.previewVoice('female')" class="btn btn-sm btn-outline">🔊 Nghe thử Nữ</button>
+          </div>
+          <div style="font-size:12px;color:var(--jade);font-weight:700;margin-bottom:6px;">✓ ${esc(diag.female.reason)}</div>
+          <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('female', this.value)">
+            ${voiceOptionsHtml(Store.state.customFemaleVoiceURI)}
+          </select>
+        </div>
+
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13px;">👨 Giọng Nam đang dùng</strong>
+            <button onclick="App.previewVoice('male')" class="btn btn-sm btn-primary">🔊 Nghe thử Nam</button>
+          </div>
+          <div style="font-size:12px;color:${maleStatusColor};font-weight:700;margin-bottom:6px;">
+            ${diag.male.isRealGender ? "✓" : "⚠️"} ${esc(diag.male.reason)}
+          </div>
+          <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('male', this.value)">
+            ${voiceOptionsHtml(Store.state.customMaleVoiceURI)}
+          </select>
+          ${maleBanner}
+        </div>
+
+        <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <span>Đã tìm thấy ${diag.totalMandarin} giọng Hoa Ngữ trên trình duyệt (${diag.realMaleCount} giọng Nam thật).</span>
+          <button onclick="App.openVoiceModal()" class="btn btn-sm btn-subtle">🔄 Tải lại danh sách</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function openVoiceModal() {
+    renderVoiceModalBody();
+    const m = el("modal-voice");
+    if (m) m.classList.remove("hidden");
+  }
+
+  function setVoiceMode(mode) {
+    Store.state.voiceGender = mode;
+    Store.save();
+    syncTopBar();
+    renderVoiceModalBody();
+    Voice.speak("你好，歡迎來臺灣學中文！", mode);
+  }
+
+  function setVoiceRate(rate) {
+    Store.state.voiceRate = Number(rate) || 1.0;
+    Store.save();
+    renderVoiceModalBody();
+    Voice.speak("請問你喜歡喝烏龍茶嗎？", Store.state.voiceGender, Store.state.voiceRate);
+  }
+
+  function setCustomVoice(gender, uri) {
+    if (gender === "male") Store.state.customMaleVoiceURI = uri || "";
+    else Store.state.customFemaleVoiceURI = uri || "";
+    Store.save();
+    renderVoiceModalBody();
+    previewVoice(gender);
+  }
+
+  function previewVoice(gender) {
+    Voice.speak(
+      gender === "male"
+        ? "你好！我是男聲，歡迎一起學繁體中文。"
+        : "你好！我是女聲，歡迎一起學繁體中文。",
+      gender
+    );
+  }
+
+  // ==========================================================================
   // INITIALIZATION & GLOBAL KEYBOARD SHORTCUTS
   // ==========================================================================
   function init() {
@@ -2709,11 +2880,16 @@ window.App = (function () {
     syncNavHighlight();
     renderCurrentView();
 
+    if (Voice && typeof Voice.setDiagnosticHandler === "function") {
+      Voice.setDiagnosticHandler((msg) => showToast(msg, true));
+    }
+
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         closeModal("modal-examples");
         closeModal("modal-tocfl-config");
         closeModal("modal-notebook");
+        closeModal("modal-voice");
         toggleMobileSidebar(false);
         return;
       }
@@ -2740,6 +2916,12 @@ window.App = (function () {
     openBookCatalog,
     toggleScriptMode,
     cycleVoiceGender,
+    openVoiceModal,
+    setVoiceMode,
+    setVoiceRate,
+    setCustomVoice,
+    previewVoice,
+    hideToast,
     toggleTheme,
     toggleMobileSidebar,
     doCheckIn,
