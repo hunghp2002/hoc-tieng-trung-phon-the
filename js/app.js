@@ -165,7 +165,7 @@ window.App = (function () {
     if (voiceBtn) {
       const g = Store.state.voiceGender;
       voiceBtn.textContent =
-        g === "male" ? "👨 Nam (雲哲 AI)" : g === "duet" ? "👥 Song thanh" : "👩 Nữ (曉臻 AI)";
+        g === "male" ? "👨 Nam (雲希 HD)" : g === "duet" ? "👥 Song thanh HD" : "👩 Nữ (曉臻 Đài Loan)";
     }
 
     const streakBtn = el("top-streak-btn");
@@ -2738,9 +2738,9 @@ window.App = (function () {
     const voiceOptionsHtml = (selectedURI, isMaleSlot) => {
       const autoLabel =
         isMaleSlot && diag.builtInMaleCount > 0
-          ? `✨ Cài sẵn chuẩn Đài Loan: 👨 雲哲 AI • 注音標準 (${diag.builtInMaleCount} âm thanh MP3)`
+          ? `✨ Cài sẵn HD 24kHz: 👨 雲希 YunxiNeural sáng rõ (${diag.builtInMaleCount} âm thanh)`
           : !isMaleSlot && diag.builtInFemaleCount > 0
-          ? `✨ Cài sẵn chuẩn Đài Loan: 👩 曉臻 AI + Giọng Nữ trình duyệt`
+          ? `✨ Cài sẵn HD 24kHz: 👩 曉臻 Đài Loan (${diag.builtInFemaleCount} âm thanh)`
           : "✨ Tự động chọn tốt nhất";
       const autoOpt = `<option value="" ${!selectedURI ? "selected" : ""}>${autoLabel}</option>`;
       const list = diag.mandarinVoices
@@ -2770,15 +2770,15 @@ window.App = (function () {
       diag.hasBuiltInTaiwanMale
         ? `
           <div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);font-size:12.5px;line-height:1.5;margin-top:10px;">
-            <strong style="color:var(--jade);">✅ Đã cài đặt sẵn giọng Nam chuẩn Đài Loan (雲哲 AI • 注音標準)!</strong><br />
-            Toàn bộ từ vựng, ví dụ, hội thoại, ngữ pháp, lượng từ &amp; đề nghe TOCFL của 6 giáo trình đều phát trực tiếp bằng <strong>gói giọng Nam AI chuẩn phát âm Đài Loan (注音標準)</strong> tích hợp sẵn trên mọi trình duyệt (Chrome, Safari, Edge, iPhone, Android) — không cần cài đặt thêm gì!
+            <strong style="color:var(--jade);">✅ Đã nâng cấp giọng Nam HD 24kHz sáng rõ, nhẹ nhàng (雲希 Neural)!</strong><br />
+            Toàn bộ từ vựng, ví dụ, hội thoại, ngữ pháp, lượng từ &amp; đề nghe TOCFL phát trực tiếp ở chất lượng phòng thu <strong>24kHz 48kbps</strong> — nhẹ, tự nhiên, cực dễ nghe trên Chrome, Safari, iPhone &amp; Android (kèm giọng Nữ chuẩn Đài Loan <strong>曉臻 HsiaoChenNeural</strong>).
           </div>
         `
         : !diag.male.isRealGender
         ? `
           <div class="card-compact" style="background:var(--amber-soft);border-color:var(--amber-border);font-size:12.5px;line-height:1.5;margin-top:10px;">
             <strong style="color:var(--amber);">💡 Lưu ý giọng trình duyệt:</strong>
-            Chọn lại mục đầu tiên <strong>✨ Cài sẵn chuẩn Đài Loan: 👨 雲哲 AI</strong> để nghe giọng Nam chuẩn Đài Loan ngay trên mọi trình duyệt!
+            Chọn lại mục đầu tiên <strong>✨ Cài sẵn HD 24kHz: 👨 雲希 YunxiNeural</strong> để nghe giọng Nam sáng rõ tự nhiên ngay trên mọi trình duyệt!
           </div>
         `
         : "";
@@ -2788,8 +2788,8 @@ window.App = (function () {
         <div>
           <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">1. Chế độ giọng mặc định khi bấm loa 🔊</label>
           <div class="segmented" style="width:100%;">
-            <button onclick="App.setVoiceMode('male')" class="seg-btn ${curMode === "male" ? "active" : ""}" style="flex:1;">👨 Giọng Nam (Đài Loan)</button>
-            <button onclick="App.setVoiceMode('female')" class="seg-btn ${curMode === "female" ? "active" : ""}" style="flex:1;">👩 Giọng Nữ</button>
+            <button onclick="App.setVoiceMode('male')" class="seg-btn ${curMode === "male" ? "active" : ""}" style="flex:1;">👨 Giọng Nam HD</button>
+            <button onclick="App.setVoiceMode('female')" class="seg-btn ${curMode === "female" ? "active" : ""}" style="flex:1;">👩 Nữ Đài Loan HD</button>
             <button onclick="App.setVoiceMode('duet')" class="seg-btn ${curMode === "duet" ? "active" : ""}" style="flex:1;">👥 Song thanh</button>
           </div>
         </div>
@@ -2808,8 +2808,8 @@ window.App = (function () {
 
         <div class="card-compact" style="background:var(--bg-subtle);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <strong style="font-size:13px;">👨 Giọng Nam chuẩn Đài Loan đang dùng</strong>
-            <button onclick="App.previewVoice('male')" class="btn btn-sm btn-primary">🔊 Nghe thử Nam (雲哲)</button>
+            <strong style="font-size:13px;">👨 Giọng Nam đang dùng</strong>
+            <button onclick="App.previewVoice('male')" class="btn btn-sm btn-primary">🔊 Nghe thử Nam (雲希 HD)</button>
           </div>
           <div style="font-size:12px;color:${maleStatusColor};font-weight:700;margin-bottom:6px;">
             ${diag.male.isRealGender ? "✓" : "⚠️"} ${esc(diag.male.reason)}
@@ -2822,8 +2822,8 @@ window.App = (function () {
 
         <div class="card-compact" style="background:var(--bg-subtle);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <strong style="font-size:13px;">👩 Giọng Nữ đang dùng</strong>
-            <button onclick="App.previewVoice('female')" class="btn btn-sm btn-outline">🔊 Nghe thử Nữ (曉臻)</button>
+            <strong style="font-size:13px;">👩 Giọng Nữ Đài Loan đang dùng</strong>
+            <button onclick="App.previewVoice('female')" class="btn btn-sm btn-outline">🔊 Nghe thử Nữ (曉臻 Đài Loan)</button>
           </div>
           <div style="font-size:12px;color:var(--jade);font-weight:700;margin-bottom:6px;">✓ ${esc(diag.female.reason)}</div>
           <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('female', this.value)">
@@ -2832,7 +2832,7 @@ window.App = (function () {
         </div>
 
         <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-          <span>Kho âm thanh cài sẵn: ${diag.builtInMaleCount} tệp Nam 雲哲 • ${diag.builtInFemaleCount} tệp Nữ 曉臻 • ${diag.totalMandarin} giọng trình duyệt.</span>
+          <span>Kho âm thanh HD 24kHz: ${diag.builtInMaleCount} tệp Nam 雲希 • ${diag.builtInFemaleCount} tệp Nữ 曉臻 Đài Loan • ${diag.totalMandarin} giọng trình duyệt.</span>
           <button onclick="App.openVoiceModal()" class="btn btn-sm btn-subtle">🔄 Làm mới</button>
         </div>
       </div>

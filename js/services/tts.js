@@ -289,7 +289,7 @@ window.VoiceService = (function () {
             voice: null,
             isRealGender: true,
             quality: "builtin-neural-tw",
-            reason: `Giọng Nam chuẩn Đài Loan cài sẵn — 雲哲 AI • 注音標準 (${builtInMaleCount} tệp MP3)`
+            reason: `Giọng Nam AI sáng rõ, tự nhiên — 雲希 YunxiNeural 24kHz HD (${builtInMaleCount} tệp)`
           }
         : mWeb;
 
@@ -298,7 +298,7 @@ window.VoiceService = (function () {
         ? {
             ...fWeb,
             quality: "builtin-neural-tw",
-            reason: `Giọng Nữ chuẩn Đài Loan 曉臻 (${builtInFemaleCount} thoại AI + ${fWeb.voice ? fWeb.voice.name : "zh-TW"})`
+            reason: `Giọng Nữ chuẩn Đài Loan — 曉臻 HsiaoChenNeural 24kHz HD (${builtInFemaleCount} tệp)`
           }
         : fWeb;
 
