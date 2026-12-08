@@ -165,7 +165,7 @@ window.App = (function () {
     if (voiceBtn) {
       const g = Store.state.voiceGender;
       voiceBtn.textContent =
-        g === "male" ? "👨 Nam (雲哲)" : g === "duet" ? "👥 Song thanh" : "👩 Nữ (雅婷)";
+        g === "male" ? "👨 Nam (雲哲 AI)" : g === "duet" ? "👥 Song thanh" : "👩 Nữ (曉臻 AI)";
     }
 
     const streakBtn = el("top-streak-btn");
@@ -2732,11 +2732,17 @@ window.App = (function () {
     const body = el("voice-modal-body");
     if (!body) return;
     const diag = Voice.getDiagnostics();
-    const curMode = Store.state.voiceGender || "female";
+    const curMode = Store.state.voiceGender || "male";
     const curRate = Store.state.voiceRate || 1.0;
 
-    const voiceOptionsHtml = (selectedURI) => {
-      const autoOpt = `<option value="" ${!selectedURI ? "selected" : ""}>✨ Tự động chọn tốt nhất</option>`;
+    const voiceOptionsHtml = (selectedURI, isMaleSlot) => {
+      const autoLabel =
+        isMaleSlot && diag.builtInMaleCount > 0
+          ? `✨ Cài sẵn chuẩn Đài Loan: 👨 雲哲 AI • 注音標準 (${diag.builtInMaleCount} âm thanh MP3)`
+          : !isMaleSlot && diag.builtInFemaleCount > 0
+          ? `✨ Cài sẵn chuẩn Đài Loan: 👩 曉臻 AI + Giọng Nữ trình duyệt`
+          : "✨ Tự động chọn tốt nhất";
+      const autoOpt = `<option value="" ${!selectedURI ? "selected" : ""}>${autoLabel}</option>`;
       const list = diag.mandarinVoices
         .map((v) => {
           const badge =
@@ -2760,19 +2766,19 @@ window.App = (function () {
         ? "var(--amber)"
         : "var(--primary)";
 
-    const maleBanner =
-      !diag.male.isRealGender
+    const builtInBanner =
+      diag.hasBuiltInTaiwanMale
+        ? `
+          <div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);font-size:12.5px;line-height:1.5;margin-top:10px;">
+            <strong style="color:var(--jade);">✅ Đã cài đặt sẵn giọng Nam chuẩn Đài Loan (雲哲 AI • 注音標準)!</strong><br />
+            Toàn bộ từ vựng, ví dụ, hội thoại, ngữ pháp, lượng từ &amp; đề nghe TOCFL của 6 giáo trình đều phát trực tiếp bằng <strong>gói giọng Nam AI chuẩn phát âm Đài Loan (注音標準)</strong> tích hợp sẵn trên mọi trình duyệt (Chrome, Safari, Edge, iPhone, Android) — không cần cài đặt thêm gì!
+          </div>
+        `
+        : !diag.male.isRealGender
         ? `
           <div class="card-compact" style="background:var(--amber-soft);border-color:var(--amber-border);font-size:12.5px;line-height:1.5;margin-top:10px;">
-            <strong style="color:var(--amber);">💡 Vì sao trình duyệt này chưa có giọng Nam thật?</strong><br />
-            ${
-              diag.male.quality === "local-pitch-shifted"
-                ? `Thiết bị hiện chưa cài gói giọng Nam tiếng Trung nên web đã tự động chọn giọng nội bộ <strong>${esc(diag.male.voice ? diag.male.voice.name : "")}</strong> và <strong>hạ trầm cao độ (pitch 0.45)</strong> để tạo giọng Nam.`
-                : `Trình duyệt Chrome mặc định chỉ tích hợp giọng <em>Google 國語（臺灣）</em> (giọng Nữ cloud — tự bỏ qua chỉnh trầm pitch) và chưa có giọng Nam hệ thống.`
-            }
-            <div style="margin-top:6px;">
-              👉 <strong>Cách có giọng Nam Đài Loan chuẩn AI miễn phí ngay lập tức:</strong> Mở trang này bằng <strong>Microsoft Edge</strong> (tích hợp sẵn giọng Nam Đài Loan <strong>Microsoft YunJhe Online Natural</strong> &amp; giọng Nữ <strong>HsiaoChen</strong>), hoặc tải thêm gói giọng <em>Chinese (Taiwan / Zhiwei)</em> / <em>Chinese (Kangkang)</em> trong cài đặt Speech của Windows/macOS.
-            </div>
+            <strong style="color:var(--amber);">💡 Lưu ý giọng trình duyệt:</strong>
+            Chọn lại mục đầu tiên <strong>✨ Cài sẵn chuẩn Đài Loan: 👨 雲哲 AI</strong> để nghe giọng Nam chuẩn Đài Loan ngay trên mọi trình duyệt!
           </div>
         `
         : "";
@@ -2782,8 +2788,8 @@ window.App = (function () {
         <div>
           <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">1. Chế độ giọng mặc định khi bấm loa 🔊</label>
           <div class="segmented" style="width:100%;">
+            <button onclick="App.setVoiceMode('male')" class="seg-btn ${curMode === "male" ? "active" : ""}" style="flex:1;">👨 Giọng Nam (Đài Loan)</button>
             <button onclick="App.setVoiceMode('female')" class="seg-btn ${curMode === "female" ? "active" : ""}" style="flex:1;">👩 Giọng Nữ</button>
-            <button onclick="App.setVoiceMode('male')" class="seg-btn ${curMode === "male" ? "active" : ""}" style="flex:1;">👨 Giọng Nam</button>
             <button onclick="App.setVoiceMode('duet')" class="seg-btn ${curMode === "duet" ? "active" : ""}" style="flex:1;">👥 Song thanh</button>
           </div>
         </div>
@@ -2802,32 +2808,32 @@ window.App = (function () {
 
         <div class="card-compact" style="background:var(--bg-subtle);">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <strong style="font-size:13px;">👩 Giọng Nữ đang dùng</strong>
-            <button onclick="App.previewVoice('female')" class="btn btn-sm btn-outline">🔊 Nghe thử Nữ</button>
-          </div>
-          <div style="font-size:12px;color:var(--jade);font-weight:700;margin-bottom:6px;">✓ ${esc(diag.female.reason)}</div>
-          <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('female', this.value)">
-            ${voiceOptionsHtml(Store.state.customFemaleVoiceURI)}
-          </select>
-        </div>
-
-        <div class="card-compact" style="background:var(--bg-subtle);">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <strong style="font-size:13px;">👨 Giọng Nam đang dùng</strong>
-            <button onclick="App.previewVoice('male')" class="btn btn-sm btn-primary">🔊 Nghe thử Nam</button>
+            <strong style="font-size:13px;">👨 Giọng Nam chuẩn Đài Loan đang dùng</strong>
+            <button onclick="App.previewVoice('male')" class="btn btn-sm btn-primary">🔊 Nghe thử Nam (雲哲)</button>
           </div>
           <div style="font-size:12px;color:${maleStatusColor};font-weight:700;margin-bottom:6px;">
             ${diag.male.isRealGender ? "✓" : "⚠️"} ${esc(diag.male.reason)}
           </div>
           <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('male', this.value)">
-            ${voiceOptionsHtml(Store.state.customMaleVoiceURI)}
+            ${voiceOptionsHtml(Store.state.customMaleVoiceURI, true)}
           </select>
-          ${maleBanner}
+          ${builtInBanner}
+        </div>
+
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13px;">👩 Giọng Nữ đang dùng</strong>
+            <button onclick="App.previewVoice('female')" class="btn btn-sm btn-outline">🔊 Nghe thử Nữ (曉臻)</button>
+          </div>
+          <div style="font-size:12px;color:var(--jade);font-weight:700;margin-bottom:6px;">✓ ${esc(diag.female.reason)}</div>
+          <select class="select-pill" style="width:100%;max-width:none;" onchange="App.setCustomVoice('female', this.value)">
+            ${voiceOptionsHtml(Store.state.customFemaleVoiceURI, false)}
+          </select>
         </div>
 
         <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-          <span>Đã tìm thấy ${diag.totalMandarin} giọng Hoa Ngữ trên trình duyệt (${diag.realMaleCount} giọng Nam thật).</span>
-          <button onclick="App.openVoiceModal()" class="btn btn-sm btn-subtle">🔄 Tải lại danh sách</button>
+          <span>Kho âm thanh cài sẵn: ${diag.builtInMaleCount} tệp Nam 雲哲 • ${diag.builtInFemaleCount} tệp Nữ 曉臻 • ${diag.totalMandarin} giọng trình duyệt.</span>
+          <button onclick="App.openVoiceModal()" class="btn btn-sm btn-subtle">🔄 Làm mới</button>
         </div>
       </div>
     `;
@@ -2865,7 +2871,7 @@ window.App = (function () {
   function previewVoice(gender) {
     Voice.speak(
       gender === "male"
-        ? "你好！我是男聲，歡迎一起學繁體中文。"
+        ? "你好！我是臺灣男聲雲哲，歡迎一起學習繁體中文。"
         : "你好！我是女聲，歡迎一起學繁體中文。",
       gender
     );

@@ -1,34 +1,99 @@
 /**
  * ============================================================================
- * SERVICE 2: TAIWANESE MANDARIN VOICE ENGINE (zh-TW) & DIALOGUE KARAOKE PLAYER
- * Smart Male/Female voice resolution across Windows, Edge Neural, macOS/iOS,
- * Android & Chrome:
- *  - Fixes Chrome/Safari u.lang override bug (always matches u.lang = v.lang)
- *  - Detects real Male Taiwan (YunJhe, Zhiwei, Eddy/Reed/Rocko TW, ctb/ctd)
- *    & Male Mandarin voices (Yunxi, Yunyang, Yunjian, Kangkang, Li-Mu)
- *  - Excludes Cantonese (zh-HK/yue) so Mandarin pronunciation stays accurate
- *  - Falls back to pitch-shiftable localService voice (pitch 0.45) instead of
- *    cloud Google female voices that ignore pitch
- *  - Supports manual user voice selection + live diagnostics
+ * SERVICE 2: TAIWANESE MANDARIN HYBRID NEURAL VOICE ENGINE (zh-TW)
+ * 1. Primary (Built-in Studio Neural MP3):
+ *    - Male:   zh-TW-YunJheNeural (臺灣男聲 雲哲 AI) — 1,648 pre-synthesized clips
+ *    - Female: zh-TW-HsiaoChenNeural (臺灣女聲 曉臻 AI) — dialogue & TOCFL clips
+ *    Works identically on Chrome, Safari, Firefox, Edge, iOS & Android with
+ *    ZERO OS voice installation required!
+ * 2. Fallback (Web Speech API for arbitrary custom sentences / offline):
+ *    - Matches u.lang = v.lang so Chrome/Safari never override male voices
+ *    - Detects all real Mandarin male voices, excludes Cantonese (zh-HK/yue)
+ *    - Falls back to pitch-shiftable localService voice (pitch 0.45)
  * ============================================================================
  */
 window.VoiceService = (function () {
   "use strict";
 
   const Store = window.AppStore;
+  const DB = window.PlatformDB;
   let cachedVoices = [];
   let seqToken = 0;
+  let activeAudio = null;
   let warnedNoMaleOnce = false;
   let onDiagnosticNotice = null;
+  const audioObjectCache = new Map();
 
-  const CANTONESE_RE = /zh[-_]HK|yue|Hong\s*Kong|Cantonese|Sin-?ji|HiuGaai|HiuMaan|WanLung|Danny|Tracy|粵語|廣東|粤语/i;
-  const MANDARIN_RE = /(^|\b)(zh|cmn)|chinese|mandarin|國語|普通話|普通话|華語|台湾|臺灣|台灣/i;
-  const TAIWAN_RE = /zh[-_]TW|cmn[-_]TW|Taiwan|Hant|國語|臺灣|台灣|Yating|HsiaoChen|HsiaoYu|YunJhe|Hanhan|Zhiwei|Meijia|雅婷|曉臻|曉雨|雲哲|涵涵|志威|美佳/i;
+  const GH_PAGES_AUDIO_BASE =
+    "https://hunghp2002.github.io/hoc-tieng-trung-phon-the/audio/";
+
+  const CANTONESE_RE =
+    /zh[-_]HK|yue|Hong\s*Kong|Cantonese|Sin-?ji|HiuGaai|HiuMaan|WanLung|Danny|Tracy|粵語|廣東|粤语/i;
+  const MANDARIN_RE =
+    /(^|\b)(zh|cmn)|chinese|mandarin|國語|普通話|普通话|華語|台湾|臺灣|台灣/i;
+  const TAIWAN_RE =
+    /zh[-_]TW|cmn[-_]TW|Taiwan|Hant|國語|臺灣|台灣|Yating|HsiaoChen|HsiaoYu|YunJhe|Hanhan|Zhiwei|Meijia|雅婷|曉臻|曉雨|雲哲|涵涵|志威|美佳/i;
 
   const MALE_NAME_RE =
     /YunJhe|Yunxi|Yunjian|Yunyang|Yunxia|Yunze|Yunfeng|Yunhao|Kangkang|Zhiwei|Eddy|Reed|Rocko|Grandpa|Li-?Mu|Bobo|Male|男|雲哲|云哲|雲希|云希|云健|云扬|康康|志威|tw-x-ctb|tw-x-ctd|cn-x-ccd|cn-x-cce|cn-x-cnc|cn-x-cne/i;
   const FEMALE_NAME_RE =
     /Yating|HsiaoChen|HsiaoYu|Hanhan|Meijia|Ting-?ting|Xiaoxiao|Xiaoyi|Huihui|Yaoyao|Flo|Grandma|Sandy|Shelley|Female|女|雅婷|曉臻|曉雨|涵涵|美佳|婷婷|晓晓|晓伊|慧慧|瑶瑶|tw-x-ctc|tw-x-cte|tw-x-cta|cn-x-ccc|cn-x-cca/i;
+
+  // Deterministic ASCII hash matching build_taiwan_audio.py & extract_audio_jobs.js
+  function hashText(str) {
+    const s = String(str || "").trim();
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= c + (i + 1) * 31;
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return (
+      (h1 >>> 0).toString(36).padStart(7, "0") +
+      (h2 >>> 0).toString(36).padStart(7, "0")
+    );
+  }
+
+  function getAudioBaseUrl() {
+    try {
+      if (typeof window !== "undefined" && window.location) {
+        const proto = window.location.protocol || "";
+        if (proto === "http:" || proto === "https:") {
+          return "audio/";
+        }
+      }
+    } catch (e) {}
+    return GH_PAGES_AUDIO_BASE;
+  }
+
+  function getBuiltInClipUrl(text, gender) {
+    const manifest =
+      typeof window !== "undefined" ? window.TAIWAN_AUDIO_MANIFEST : null;
+    if (!manifest) return null;
+
+    // Respect explicit manual browser voice override if user pinned one
+    if (Store && Store.state) {
+      if (gender === "male" && Store.state.customMaleVoiceURI) return null;
+      if (gender === "female" && Store.state.customFemaleVoiceURI) return null;
+    }
+
+    const raw = String(text || "").trim();
+    if (!raw) return null;
+    const normalized =
+      DB && typeof DB.toTraditional === "function" ? DB.toTraditional(raw) : raw;
+    const h = hashText(normalized);
+
+    if (gender === "male" && manifest.m && manifest.m.has(h)) {
+      return `${getAudioBaseUrl()}m/${h}.mp3`;
+    }
+    if (gender === "female" && manifest.f && manifest.f.has(h)) {
+      return `${getAudioBaseUrl()}f/${h}.mp3`;
+    }
+    return null;
+  }
 
   function refreshVoices() {
     try {
@@ -124,7 +189,8 @@ window.VoiceService = (function () {
     if (customURI) {
       const pinned = voices.find((v) => (v.voiceURI || v.name) === customURI);
       if (pinned) {
-        const realMatch = gender === "male" ? isKnownMale(pinned) || !isKnownFemale(pinned) : true;
+        const realMatch =
+          gender === "male" ? isKnownMale(pinned) || !isKnownFemale(pinned) : true;
         return {
           voice: pinned,
           isRealGender: realMatch,
@@ -144,18 +210,18 @@ window.VoiceService = (function () {
     }
 
     if (gender === "male") {
-      // Tier 1: Genuine Male Taiwan Mandarin (YunJhe, Zhiwei, Eddy/Reed/Rocko TW, Android ctb/ctd)
-      const twMales = tw.filter(isKnownMale).sort((a, b) => scoreMaleCandidate(b, true) - scoreMaleCandidate(a, true));
+      const twMales = tw
+        .filter(isKnownMale)
+        .sort((a, b) => scoreMaleCandidate(b, true) - scoreMaleCandidate(a, true));
       if (twMales.length) {
         return {
           voice: twMales[0],
           isRealGender: true,
           quality: "real-tw",
-          reason: `Giọng Nam Đài Loan thật (${twMales[0].name})`
+          reason: `Giọng Nam Đài Loan (${twMales[0].name})`
         };
       }
 
-      // Tier 2: Genuine Male Mandarin (zh-CN: Yunxi, Yunyang, Yunjian, Kangkang, Eddy/Reed/Li-Mu CN)
       const allMales = mandarin
         .filter(isKnownMale)
         .sort((a, b) => scoreMaleCandidate(b, true) - scoreMaleCandidate(a, true));
@@ -164,17 +230,14 @@ window.VoiceService = (function () {
           voice: allMales[0],
           isRealGender: true,
           quality: "real-zh",
-          reason: `Giọng Nam Hoa Ngữ thật (${allMales[0].name})`
+          reason: `Giọng Nam Hoa Ngữ (${allMales[0].name})`
         };
       }
 
-      // Tier 3: Local OS voice (localService === true) where pitch=0.45 ACTUALLY deepens voice into male register
-      // (Avoids Chrome's Google cloud female voices which ignore pitch completely!)
       const localTw = tw.filter((v) => v.localService === true && !isGoogleCloud(v));
       const localAny = mandarin.filter((v) => v.localService === true && !isGoogleCloud(v));
       const pitchable = localTw.length ? localTw : localAny;
       if (pitchable.length) {
-        // Pick a different local voice than female default when 2+ local voices exist
         const chosen = pitchable.length > 1 ? pitchable[pitchable.length - 1] : pitchable[0];
         return {
           voice: chosen,
@@ -184,19 +247,21 @@ window.VoiceService = (function () {
         };
       }
 
-      // Tier 4: Browser literally ONLY has cloud Google female voices (which ignore pitch!)
       const femaleDefault = resolveVoice("female").voice;
-      const alt = mandarin.find((v) => !femaleDefault || v.name !== femaleDefault.name) || mandarin[0];
+      const alt =
+        mandarin.find((v) => !femaleDefault || v.name !== femaleDefault.name) ||
+        mandarin[0];
       return {
         voice: alt,
         isRealGender: false,
         quality: "cloud-female-only",
-        reason: `Trình duyệt chỉ có giọng Nữ cloud (${alt.name}) — không có gói giọng Nam`
+        reason: `Fallback trình duyệt (${alt.name})`
       };
     }
 
-    // Female resolution: prefer Taiwan Mandarin female voices first
-    const rankedFemale = mandarin.slice().sort((a, b) => scoreFemaleCandidate(b) - scoreFemaleCandidate(a));
+    const rankedFemale = mandarin
+      .slice()
+      .sort((a, b) => scoreFemaleCandidate(b) - scoreFemaleCandidate(a));
     return {
       voice: rankedFemale[0],
       isRealGender: !isKnownMale(rankedFemale[0]),
@@ -206,23 +271,57 @@ window.VoiceService = (function () {
   }
 
   function getDiagnostics() {
-    const f = resolveVoice("female");
-    const m = resolveVoice("male");
+    const manifest =
+      typeof window !== "undefined" ? window.TAIWAN_AUDIO_MANIFEST : null;
+    const builtInMaleCount = manifest && manifest.m ? manifest.m.size : 0;
+    const builtInFemaleCount = manifest && manifest.f ? manifest.f.size : 0;
+    const hasCustomMale = !!(Store && Store.state && Store.state.customMaleVoiceURI);
+    const hasCustomFemale = !!(Store && Store.state && Store.state.customFemaleVoiceURI);
+
+    const fWeb = resolveVoice("female");
+    const mWeb = resolveVoice("male");
     const mandarin = getMandarinVoices();
     const realMales = mandarin.filter(isKnownMale);
+
+    const maleEffective =
+      builtInMaleCount > 0 && !hasCustomMale
+        ? {
+            voice: null,
+            isRealGender: true,
+            quality: "builtin-neural-tw",
+            reason: `Giọng Nam chuẩn Đài Loan cài sẵn — 雲哲 AI • 注音標準 (${builtInMaleCount} tệp MP3)`
+          }
+        : mWeb;
+
+    const femaleEffective =
+      builtInFemaleCount > 0 && !hasCustomFemale
+        ? {
+            ...fWeb,
+            quality: "builtin-neural-tw",
+            reason: `Giọng Nữ chuẩn Đài Loan 曉臻 (${builtInFemaleCount} thoại AI + ${fWeb.voice ? fWeb.voice.name : "zh-TW"})`
+          }
+        : fWeb;
+
     return {
       totalMandarin: mandarin.length,
       realMaleCount: realMales.length,
-      hasRealMale: m.isRealGender,
-      female: f,
-      male: m,
+      builtInMaleCount,
+      builtInFemaleCount,
+      hasBuiltInTaiwanMale: builtInMaleCount > 0 && !hasCustomMale,
+      hasRealMale: maleEffective.isRealGender,
+      female: femaleEffective,
+      male: maleEffective,
       mandarinVoices: mandarin.map((v) => ({
         uri: v.voiceURI || v.name,
         name: v.name,
         lang: v.lang,
         localService: !!v.localService,
         isTaiwan: isTaiwan(v),
-        genderHint: isKnownMale(v) ? "male" : isKnownFemale(v) ? "female" : "neutral"
+        genderHint: isKnownMale(v)
+          ? "male"
+          : isKnownFemale(v)
+          ? "female"
+          : "neutral"
       }))
     };
   }
@@ -233,6 +332,15 @@ window.VoiceService = (function () {
 
   function stopAll() {
     seqToken++;
+    if (activeAudio) {
+      try {
+        activeAudio.onended = null;
+        activeAudio.onerror = null;
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+      } catch (e) {}
+      activeAudio = null;
+    }
     try {
       if (typeof window !== "undefined" && window.speechSynthesis) {
         window.speechSynthesis.cancel();
@@ -240,7 +348,7 @@ window.VoiceService = (function () {
     } catch (e) {}
   }
 
-  function speakSingle(text, gender, rateOverride, onDone, tokenCheck) {
+  function speakWithWebSpeech(text, gender, rateOverride, onDone, tokenCheck) {
     if (!text || typeof window === "undefined" || !window.speechSynthesis) {
       if (onDone) setTimeout(onDone, 250);
       return;
@@ -256,12 +364,11 @@ window.VoiceService = (function () {
 
       const resolved = resolveVoice(gender);
 
-      // Notify user politely once if they explicitly request Male on a browser that only ships female cloud voices
       if (gender === "male" && resolved.quality === "cloud-female-only" && !warnedNoMaleOnce) {
         warnedNoMaleOnce = true;
         if (onDiagnosticNotice) {
           onDiagnosticNotice(
-            "Trình duyệt này chỉ có giọng Nữ Google (bỏ qua chỉnh trầm). Bấm nút Giọng đọc trên thanh công cụ để chọn giọng Nam hệ thống hoặc mở bằng Microsoft Edge (có sẵn giọng Nam Đài Loan 雲哲)!"
+            "Câu tự nhập này chưa có trong gói âm thanh cài sẵn, và trình duyệt hiện chỉ có giọng Nữ Google. Toàn bộ 6 giáo trình đã tích hợp sẵn giọng Nam chuẩn Đài Loan 雲哲!"
           );
         }
       }
@@ -269,8 +376,6 @@ window.VoiceService = (function () {
       const u = new SpeechSynthesisUtterance(text);
       if (resolved.voice) {
         u.voice = resolved.voice;
-        // CRITICAL FIX: always match u.lang to the selected voice's lang so Chrome/Safari
-        // never silently discard a zh-CN male voice and fall back to default zh-TW female!
         u.lang = resolved.voice.lang || "zh-TW";
       } else {
         u.lang = "zh-TW";
@@ -282,7 +387,6 @@ window.VoiceService = (function () {
           u.pitch = 0.96;
           u.rate = baseRate;
         } else {
-          // Strong pitch shift for local fallback voices so male sounds unmistakably deeper
           u.pitch = 0.45;
           u.rate = Math.max(0.65, baseRate * 0.94);
         }
@@ -302,6 +406,65 @@ window.VoiceService = (function () {
     }
   }
 
+  function speakSingle(text, gender, rateOverride, onDone, tokenCheck) {
+    if (!text) {
+      if (onDone) setTimeout(onDone, 200);
+      return;
+    }
+
+    const clipUrl = getBuiltInClipUrl(text, gender);
+    if (clipUrl && typeof Audio !== "undefined") {
+      let settled = false;
+      const doneOnce = () => {
+        if (settled) return;
+        settled = true;
+        if (activeAudio === audio) activeAudio = null;
+        if (tokenCheck !== undefined && tokenCheck !== seqToken) return;
+        if (onDone) onDone();
+      };
+      const fallback = () => {
+        if (settled) return;
+        settled = true;
+        if (activeAudio === audio) activeAudio = null;
+        if (tokenCheck !== undefined && tokenCheck !== seqToken) return;
+        speakWithWebSpeech(text, gender, rateOverride, onDone, tokenCheck);
+      };
+
+      let audio = audioObjectCache.get(clipUrl);
+      if (!audio) {
+        audio = new Audio(clipUrl);
+        audio.preload = "auto";
+        if (audioObjectCache.size > 120) {
+          const firstKey = audioObjectCache.keys().next().value;
+          audioObjectCache.delete(firstKey);
+        }
+        audioObjectCache.set(clipUrl, audio);
+      }
+
+      try {
+        activeAudio = audio;
+        audio.pause();
+        audio.currentTime = 0;
+        const rate = rateOverride || (Store && Store.state.voiceRate) || 1.0;
+        audio.playbackRate = Math.max(0.5, Math.min(1.6, Number(rate) || 1.0));
+        if ("preservesPitch" in audio) audio.preservesPitch = true;
+        audio.onended = doneOnce;
+        audio.onerror = fallback;
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(fallback);
+        }
+        return;
+      } catch (e) {
+        fallback();
+        return;
+      }
+    }
+
+    speakWithWebSpeech(text, gender, rateOverride, onDone, tokenCheck);
+  }
+
   function speak(text, modeOverride, rateOverride, onDone) {
     if (!text) {
       if (onDone) onDone();
@@ -313,7 +476,7 @@ window.VoiceService = (function () {
       (window.speechSynthesis.speaking || window.speechSynthesis.pending);
     stopAll();
     const myToken = seqToken;
-    const mode = modeOverride || (Store && Store.state.voiceGender) || "female";
+    const mode = modeOverride || (Store && Store.state.voiceGender) || "male";
 
     const run = () => {
       if (myToken !== seqToken) return;
@@ -335,7 +498,6 @@ window.VoiceService = (function () {
       }
     };
 
-    // Tiny delay after cancel() avoids Chrome dropping or reusing stale voice engine state
     if (wasBusy) setTimeout(run, 35);
     else run();
   }
@@ -361,7 +523,7 @@ window.VoiceService = (function () {
         rateOverride,
         () => {
           idx++;
-          setTimeout(next, 380);
+          setTimeout(next, 360);
         },
         myToken
       );
@@ -407,7 +569,9 @@ window.VoiceService = (function () {
         osc.stop(now + 0.07);
       }
       setTimeout(() => {
-        try { ctx.close(); } catch (e) {}
+        try {
+          ctx.close();
+        } catch (e) {}
       }, 500);
     } catch (e) {}
   }
@@ -417,6 +581,8 @@ window.VoiceService = (function () {
     stopAll,
     playDialogueSequence,
     playEffect,
+    hashText,
+    getBuiltInClipUrl,
     resolveVoice,
     getDiagnostics,
     getMandarinVoices,

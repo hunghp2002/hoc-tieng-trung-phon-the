@@ -31,7 +31,7 @@ window.AppStore = (function () {
     activeBookId: "dd1",
     activeLessonNum: 1,
     scriptMode: "tc", // "tc" (繁體 Phồn thể) | "sc" (简体 Giản thể)
-    voiceGender: "female", // "female" | "male" | "duet"
+    voiceGender: "male", // "male" (雲哲 Đài Loan AI) | "female" (曉臻 Đài Loan AI) | "duet"
     voiceRate: 1.0,
     customFemaleVoiceURI: "",
     customMaleVoiceURI: "",
