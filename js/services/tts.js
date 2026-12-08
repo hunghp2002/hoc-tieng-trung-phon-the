@@ -87,10 +87,10 @@ window.VoiceService = (function () {
     const h = hashText(normalized);
 
     if (gender === "male" && manifest.m && manifest.m.has(h)) {
-      return `${getAudioBaseUrl()}m/${h}.mp3`;
+      return `${getAudioBaseUrl()}m/${h}.mp3?v=2`;
     }
     if (gender === "female" && manifest.f && manifest.f.has(h)) {
-      return `${getAudioBaseUrl()}f/${h}.mp3`;
+      return `${getAudioBaseUrl()}f/${h}.mp3?v=1`;
     }
     return null;
   }
