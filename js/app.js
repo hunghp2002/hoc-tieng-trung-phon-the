@@ -173,6 +173,18 @@ window.App = (function () {
       streakBtn.textContent = `🔥 ${Store.state.streakDays} ngày • ${Store.state.xp} XP`;
     }
 
+    const backupBtn = el("top-backup-btn");
+    if (backupBtn && Store.getStorageDiagnostics) {
+      const d = Store.getStorageDiagnostics();
+      if (d.localStorageOk || d.indexedDBOk) {
+        backupBtn.textContent = d.studiedWords > 0 ? `💾 Đã lưu (${d.studiedWords} từ)` : "💾 Đã lưu";
+        backupBtn.className = "pill-btn pill-jade";
+      } else {
+        backupBtn.textContent = "⚠️ Bấm sao lưu";
+        backupBtn.className = "pill-btn pill-amber";
+      }
+    }
+
     const dueBadge = el("nav-due-badge");
     if (dueBadge) {
       const mem = Store.getMemorySummary();
@@ -423,7 +435,7 @@ window.App = (function () {
                   <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">${esc(b.subtitle)}</div>
                   <div>
                     <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
-                      <span>${b.lessons.length} bài • ${prog.total} từ</span>
+                      <span>${b.lessons.length} bài • ${prog.studied > 0 ? `${prog.studied}/${prog.total} đã học` : `${prog.total} từ`}</span>
                       <span style="color:var(--jade);">${prog.pct}% thuộc</span>
                     </div>
                     <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;background:${esc(b.color)};"></div></div>
@@ -471,14 +483,18 @@ window.App = (function () {
               <div class="progress-fill" style="width:${lv.pct}%;background:var(--primary);"></div>
             </div>
 
-            <button onclick="App.doCheckIn()" ${checkedIn ? "disabled" : ""} class="btn ${checkedIn ? "btn-subtle" : "btn-primary"}" style="width:100%;margin-bottom:12px;">
+            <button onclick="App.doCheckIn()" ${checkedIn ? "disabled" : ""} class="btn ${checkedIn ? "btn-subtle" : "btn-primary"}" style="width:100%;margin-bottom:8px;">
               ${checkedIn ? "✅ Đã điểm danh hôm nay" : "✨ Điểm danh hàng ngày (+5 XP)"}
+            </button>
+
+            <button onclick="App.openBackupModal()" class="btn btn-sm btn-outline" style="width:100%;margin-bottom:12px;">
+              💾 Sao lưu &amp; Đồng bộ tiến độ
             </button>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
                 <div style="font-size:20px;font-weight:900;color:var(--jade);">${mem.easy + mem.good}</div>
-                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Từ đã nhớ</div>
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Từ đã nhớ (${mem.studied} đã học)</div>
               </div>
               <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
                 <div style="font-size:20px;font-weight:900;color:var(--primary);">${mem.due}</div>
@@ -656,7 +672,7 @@ window.App = (function () {
                   </div>
                   <div>
                     <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;margin-bottom:4px;">
-                      <span style="color:var(--text-muted);">Tiến độ FSRS</span>
+                      <span style="color:var(--text-muted);">Tiến độ: ${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` (${prog.studied} đã ôn)` : ""}</span>
                       <span style="color:var(--jade);">${prog.pct}%</span>
                     </div>
                     <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;"></div></div>
@@ -2878,6 +2894,160 @@ window.App = (function () {
   }
 
   // ==========================================================================
+  // MODAL 5: BACKUP, RESTORE & CROSS-DEVICE SYNC CENTER
+  // ==========================================================================
+  let saveFlashTimer = null;
+
+  function flashTopSaveBadge() {
+    const btn = el("top-backup-btn");
+    if (!btn) return;
+    btn.textContent = "💾 Vừa lưu ✓";
+    btn.className = "pill-btn pill-jade";
+    if (saveFlashTimer) clearTimeout(saveFlashTimer);
+    saveFlashTimer = setTimeout(() => {
+      syncTopBar();
+    }, 1800);
+  }
+
+  function renderBackupModalBody(feedbackHtml) {
+    const body = el("backup-modal-body");
+    if (!body) return;
+    const diag = Store.getStorageDiagnostics();
+    const syncCode = Store.exportSyncCode();
+    const lastSavedStr = diag.lastSavedAt
+      ? new Date(diag.lastSavedAt).toLocaleTimeString("vi-VN") + " • " + new Date(diag.lastSavedAt).toLocaleDateString("vi-VN")
+      : "Chưa có thao tác mới";
+
+    const storageOk = diag.localStorageOk || diag.indexedDBOk;
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="card-compact" style="background:${storageOk ? "var(--jade-soft)" : "var(--amber-soft)"};border-color:${storageOk ? "var(--jade-border)" : "var(--amber-border)"};font-size:13px;line-height:1.5;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+            <strong style="color:${storageOk ? "var(--jade)" : "var(--amber)"};">
+              ${storageOk ? "✅ Đang bật Lưu Kép Tự Động (localStorage + IndexedDB)" : "⚠️ Trình duyệt đang chặn lưu cục bộ (Ẩn danh / Iframe)"}
+            </strong>
+            <span class="tag">${esc(lastSavedStr)}</span>
+          </div>
+          <div style="color:var(--text-secondary);">
+            Đang lưu trên trình duyệt này: <strong>${diag.studiedWords} từ đã học</strong> (${diag.masteredWords} từ thuộc) • <strong>${diag.xp} XP</strong> • Chuỗi <strong>${diag.streakDays} ngày</strong>.
+            ${diag.recoveredFrom ? `<br /><span style="color:var(--jade);font-weight:700;">🔄 Đã tự động khôi phục dữ liệu từ ${esc(diag.recoveredFrom)}!</span>` : ""}
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">
+            💡 <em>Lưu ý:</em> Dữ liệu được lưu riêng trên từng trình duyệt/thiết bị (không cần tài khoản). Nếu bạn đổi sang điện thoại, máy tính khác, hoặc xóa dữ liệu duyệt web, hãy dùng <strong>Tệp sao lưu</strong> hoặc <strong>Mã đồng bộ</strong> bên dưới.
+          </div>
+        </div>
+
+        ${feedbackHtml || ""}
+
+        <!-- 1. File Backup / Restore -->
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <strong style="font-size:13.5px;display:block;margin-bottom:8px;">1. Sao lưu &amp; Khôi phục bằng Tệp (.json)</strong>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.downloadBackupFile()" class="btn btn-sm btn-primary" style="flex:1;">📥 Tải tệp Sao lưu (.json)</button>
+            <button onclick="App.triggerRestoreFile()" class="btn btn-sm btn-outline" style="flex:1;">📤 Chọn tệp Khôi phục (.json)</button>
+            <input id="backup-file-input" type="file" accept=".json,application/json" class="hidden" onchange="App.handleRestoreFileInput(this)" />
+          </div>
+        </div>
+
+        <!-- 2. Quick Copy/Paste Sync Code -->
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:13.5px;">2. Mã đồng bộ nhanh (Máy tính ⟷ Điện thoại / Trình duyệt khác)</strong>
+            <button onclick="App.copySyncCode()" class="btn btn-sm btn-jade">📋 Sao chép mã hiện tại</button>
+          </div>
+          <input id="backup-sync-out" type="text" readonly class="input-field" style="font-size:12px;font-family:monospace;margin-bottom:10px;background:var(--surface);" value="${esc(syncCode)}" onclick="this.select()" />
+
+          <label style="font-size:12.5px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:5px;">Dán mã đồng bộ từ thiết bị/trình duyệt khác vào đây để khôi phục:</label>
+          <textarea id="backup-sync-in" rows="2" class="input-field" style="font-size:12.5px;font-family:monospace;margin-bottom:8px;" placeholder="Dán mã bắt đầu bằng TW4-... hoặc nội dung JSON vào đây"></textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.applySyncCode('merge')" class="btn btn-sm btn-primary" style="flex:1;">🔄 Gộp tiến độ thông minh (Giữ mức cao nhất)</button>
+            <button onclick="App.applySyncCode('overwrite')" class="btn btn-sm btn-outline">Ghi đè toàn bộ</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function openBackupModal() {
+    renderBackupModalBody("");
+    const m = el("modal-backup");
+    if (m) m.classList.remove("hidden");
+  }
+
+  function downloadBackupFile() {
+    const json = Store.exportBackupJSON();
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    a.href = url;
+    a.download = `tien-do-tieng-trung-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    Voice.playEffect("win");
+    renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">✅ Đã tải xuống tệp sao lưu <code>tien-do-tieng-trung-${stamp}.json</code>!</div>`);
+  }
+
+  function triggerRestoreFile() {
+    const inp = el("backup-file-input");
+    if (inp) inp.click();
+  }
+
+  function handleRestoreFileInput(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      const res = Store.importBackupData(e.target.result, "merge");
+      if (res.ok) {
+        Voice.playEffect("complete");
+        syncTopBar();
+        renderCurrentView();
+        renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">🎉 Khôi phục thành công! Hiện có ${res.studied} từ đã học (${res.mastered} thuộc) • ${res.xp} XP.</div>`);
+      } else {
+        Voice.playEffect("wrong");
+        renderBackupModalBody(`<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;font-size:13px;">❌ ${esc(res.error)}</div>`);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function copySyncCode() {
+    const code = Store.exportSyncCode();
+    const out = el("backup-sync-out");
+    if (out) {
+      out.value = code;
+      out.select();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).catch(() => {});
+    } else {
+      try { document.execCommand("copy"); } catch (e) {}
+    }
+    Voice.playEffect("win");
+    renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">📋 Đã sao chép Mã đồng bộ vào bộ nhớ tạm! Bạn có thể dán sang trình duyệt/thiết bị khác.</div>`);
+  }
+
+  function applySyncCode(mode) {
+    const inp = el("backup-sync-in");
+    const raw = inp ? inp.value : "";
+    const res = Store.importBackupData(raw, mode || "merge");
+    if (res.ok) {
+      Voice.playEffect("complete");
+      syncTopBar();
+      renderCurrentView();
+      renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">🎉 Đồng bộ thành công! Hiện có ${res.studied} từ đã học (${res.mastered} thuộc) • ${res.xp} XP.</div>`);
+    } else {
+      Voice.playEffect("wrong");
+      renderBackupModalBody(`<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;font-size:13px;">❌ ${esc(res.error)}</div>`);
+    }
+  }
+
+  // ==========================================================================
   // INITIALIZATION & GLOBAL KEYBOARD SHORTCUTS
   // ==========================================================================
   function init() {
@@ -2885,6 +3055,19 @@ window.App = (function () {
     syncTopBar();
     syncNavHighlight();
     renderCurrentView();
+
+    if (Store && typeof Store.onSave === "function") {
+      Store.onSave(() => {
+        flashTopSaveBadge();
+      });
+    }
+    if (Store && typeof Store.onHydrate === "function") {
+      Store.onHydrate(() => {
+        applyTheme();
+        syncTopBar();
+        renderCurrentView();
+      });
+    }
 
     if (Voice && typeof Voice.setDiagnosticHandler === "function") {
       Voice.setDiagnosticHandler((msg) => showToast(msg, true));
@@ -2896,6 +3079,7 @@ window.App = (function () {
         closeModal("modal-tocfl-config");
         closeModal("modal-notebook");
         closeModal("modal-voice");
+        closeModal("modal-backup");
         toggleMobileSidebar(false);
         return;
       }
@@ -2927,6 +3111,12 @@ window.App = (function () {
     setVoiceRate,
     setCustomVoice,
     previewVoice,
+    openBackupModal,
+    downloadBackupFile,
+    triggerRestoreFile,
+    handleRestoreFileInput,
+    copySyncCode,
+    applySyncCode,
     hideToast,
     toggleTheme,
     toggleMobileSidebar,

@@ -1417,6 +1417,9 @@ button:disabled {
           <button id="top-streak-btn" onclick="App.go('memory')" class="pill-btn pill-amber" title="Chuỗi ngày học & Điểm XP">
             🔥 0 ngày • 0 XP
           </button>
+          <button id="top-backup-btn" onclick="App.openBackupModal()" class="pill-btn pill-jade" title="Trạng thái tự động lưu kép & Sao lưu / Khôi phục tiến độ">
+            💾 Đã lưu
+          </button>
           <button onclick="App.toggleTheme()" class="pill-btn" title="Đổi giao diện Sáng / Tối">🌗</button>
         </div>
       </header>
@@ -1535,6 +1538,22 @@ button:disabled {
         <button onclick="App.closeModal('modal-voice')" class="btn btn-sm btn-subtle">Đóng ✕</button>
       </div>
       <div id="voice-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 5: BACKUP, RESTORE & CROSS-DEVICE SYNC CENTER
+       ====================================================================== -->
+  <div id="modal-backup" class="modal-backdrop hidden" onclick="if(event.target===this) App.closeModal('modal-backup')">
+    <div class="modal-card" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size:17px;font-weight:800;">💾 Sao lưu &amp; Đồng bộ Tiến độ Học tập</h3>
+          <div style="font-size:13px;color:var(--text-secondary);">Tự động lưu kép trên trình duyệt • Xuất tệp hoặc mã đồng bộ sang điện thoại / máy khác.</div>
+        </div>
+        <button onclick="App.closeModal('modal-backup')" class="btn btn-sm btn-subtle">Đóng ✕</button>
+      </div>
+      <div id="backup-modal-body"></div>
     </div>
   </div>
 
@@ -4349,17 +4368,42 @@ window.TAIWAN_AUDIO_MANIFEST = {
 /* === js/services/storage.js === */
 /**
  * ============================================================================
- * SERVICE 1: UNIFIED LEARNING STATE & FSRS MEMORY STORE
- * Manages active textbook/lesson, Traditional/Simplified script mode,
- * FSRS spaced-repetition intervals, custom vocabulary notebooks,
- * saved grammar, mastered radicals, daily streak, XP & TOCFL exam history.
+ * SERVICE 1: UNIFIED LEARNING STATE, FSRS MEMORY & MULTI-LAYER BACKUP STORE
+ * - Redundant persistence across localStorage + IndexedDB + window.name fallback
+ * - Requests browser persistent storage (navigator.storage.persist) against eviction
+ * - Auto-saves on every study action, tab hide, and syncs across open tabs
+ * - Supports 1-click JSON file Backup/Restore and UTF-8 Sync Code (Merge/Overwrite)
  * ============================================================================
  */
 window.AppStore = (function () {
   "use strict";
 
   const STORAGE_KEY = "taiwan_chinese_platform_v4";
+  const LEGACY_V3_KEY = "tocfl_dangdai1_clean_state_v3";
+  const IDB_NAME = "TaiwanChinesePlatformDB";
+  const IDB_STORE = "kv";
+  const IDB_KEY = "state_v4";
+  const WIN_NAME_PREFIX = "TW_CHINESE_STATE_V4:";
   const DB = window.PlatformDB;
+
+  const RATING_RANK = {
+    new: 0,
+    forgot: 1,
+    hard: 2,
+    good: 3,
+    easy: 4
+  };
+
+  let saveListeners = [];
+  let hydrateListeners = [];
+  let idbInstance = null;
+  let storageDiag = {
+    localStorageOk: false,
+    indexedDBOk: false,
+    persistedGranted: false,
+    lastSavedAt: 0,
+    recoveredFrom: ""
+  };
 
   function todayKey() {
     const d = new Date();
@@ -4380,7 +4424,7 @@ window.AppStore = (function () {
     activeBookId: "dd1",
     activeLessonNum: 1,
     scriptMode: "tc", // "tc" (繁體 Phồn thể) | "sc" (简体 Giản thể)
-    voiceGender: "male", // "male" (雲哲 Đài Loan AI) | "female" (曉臻 Đài Loan AI) | "duet"
+    voiceGender: "male", // "male" (雲希 HD) | "female" (曉臻 Đài Loan HD) | "duet"
     voiceRate: 1.0,
     customFemaleVoiceURI: "",
     customMaleVoiceURI: "",
@@ -4395,6 +4439,8 @@ window.AppStore = (function () {
     savedGrammarIds: [],
     masteredRadicals: [],
     completedLessons: {}, // "dd1_1": true
+    lessonSkills: {}, // "dd1_1": { dlgQuizAnswers: {}, dictationDone: 0, speakDone: 0, matchWins: 0 }
+    matchBestTimes: {}, // "6": seconds, "8": seconds, "10": seconds
 
     // Gamification & Activity
     xp: 0,
@@ -4406,6 +4452,8 @@ window.AppStore = (function () {
     // TOCFL Mock Exam History
     examHistory: [], // [{ id, date, mode, band, skill, listenScore, readScore, totalScore, level, correct, total }]
 
+    updatedAt: 0,
+
     // Session stats
     stats: {
       speakScores: [],
@@ -4414,74 +4462,397 @@ window.AppStore = (function () {
     }
   };
 
+  function serializeState() {
+    return {
+      version: 4,
+      updatedAt: state.updatedAt || Date.now(),
+      activeBookId: state.activeBookId,
+      activeLessonNum: state.activeLessonNum,
+      scriptMode: state.scriptMode,
+      voiceGender: state.voiceGender,
+      voiceRate: state.voiceRate,
+      customFemaleVoiceURI: state.customFemaleVoiceURI,
+      customMaleVoiceURI: state.customMaleVoiceURI,
+      darkMode: state.darkMode,
+      wordFSRS: state.wordFSRS,
+      notebooks: state.notebooks,
+      savedGrammarIds: state.savedGrammarIds,
+      masteredRadicals: state.masteredRadicals,
+      completedLessons: state.completedLessons,
+      lessonSkills: state.lessonSkills,
+      matchBestTimes: state.matchBestTimes,
+      xp: state.xp,
+      streakDays: state.streakDays,
+      bestStreak: state.bestStreak,
+      lastCheckInDate: state.lastCheckInDate,
+      dailyActivity: state.dailyActivity,
+      examHistory: state.examHistory
+    };
+  }
+
+  function countProgressWeight(obj) {
+    if (!obj || typeof obj !== "object") return 0;
+    const words = obj.wordFSRS ? Object.keys(obj.wordFSRS).length : 0;
+    const xp = Number(obj.xp) || 0;
+    const exams = Array.isArray(obj.examHistory) ? obj.examHistory.length : 0;
+    const rads = Array.isArray(obj.masteredRadicals) ? obj.masteredRadicals.length : 0;
+    return words * 100 + xp + exams * 50 + rads * 20;
+  }
+
+  function applyParsedState(p) {
+    if (!p || typeof p !== "object") return false;
+    if (p.activeBookId && DB && DB.getBook(p.activeBookId)) state.activeBookId = p.activeBookId;
+    if (p.activeLessonNum) state.activeLessonNum = Number(p.activeLessonNum) || 1;
+    if (p.scriptMode === "tc" || p.scriptMode === "sc") state.scriptMode = p.scriptMode;
+    if (p.voiceGender) state.voiceGender = p.voiceGender;
+    if (typeof p.voiceRate === "number") state.voiceRate = p.voiceRate;
+    if (typeof p.customFemaleVoiceURI === "string") state.customFemaleVoiceURI = p.customFemaleVoiceURI;
+    if (typeof p.customMaleVoiceURI === "string") state.customMaleVoiceURI = p.customMaleVoiceURI;
+    if (typeof p.darkMode === "boolean") state.darkMode = p.darkMode;
+    if (p.wordFSRS && typeof p.wordFSRS === "object") state.wordFSRS = p.wordFSRS;
+    if (Array.isArray(p.notebooks) && p.notebooks.length) state.notebooks = p.notebooks;
+    if (Array.isArray(p.savedGrammarIds)) state.savedGrammarIds = p.savedGrammarIds;
+    if (Array.isArray(p.masteredRadicals)) state.masteredRadicals = p.masteredRadicals;
+    if (p.completedLessons && typeof p.completedLessons === "object") state.completedLessons = p.completedLessons;
+    if (p.lessonSkills && typeof p.lessonSkills === "object") state.lessonSkills = p.lessonSkills;
+    if (p.matchBestTimes && typeof p.matchBestTimes === "object") state.matchBestTimes = p.matchBestTimes;
+    if (typeof p.xp === "number") state.xp = p.xp;
+    if (typeof p.streakDays === "number") state.streakDays = p.streakDays;
+    if (typeof p.bestStreak === "number") state.bestStreak = p.bestStreak;
+    if (p.lastCheckInDate) state.lastCheckInDate = p.lastCheckInDate;
+    if (p.dailyActivity && typeof p.dailyActivity === "object") state.dailyActivity = p.dailyActivity;
+    if (Array.isArray(p.examHistory)) state.examHistory = p.examHistory;
+    if (typeof p.updatedAt === "number") state.updatedAt = p.updatedAt;
+    return true;
+  }
+
+  // Merge incoming backup object into current state without losing higher progress
+  function mergeParsedState(p) {
+    if (!p || typeof p !== "object") return false;
+    if (p.wordFSRS && typeof p.wordFSRS === "object") {
+      Object.keys(p.wordFSRS).forEach((wid) => {
+        const inc = p.wordFSRS[wid];
+        if (!inc || !inc.rating) return;
+        const cur = state.wordFSRS[wid];
+        if (
+          !cur ||
+          (RATING_RANK[inc.rating] || 0) > (RATING_RANK[cur.rating] || 0) ||
+          ((RATING_RANK[inc.rating] || 0) === (RATING_RANK[cur.rating] || 0) &&
+            (inc.lastReviewed || 0) > (cur.lastReviewed || 0))
+        ) {
+          state.wordFSRS[wid] = { ...inc };
+        }
+      });
+    }
+
+    if (Array.isArray(p.notebooks)) {
+      p.notebooks.forEach((incNb) => {
+        if (!incNb || !incNb.name) return;
+        const match = state.notebooks.find((n) => n.id === incNb.id || n.name === incNb.name);
+        if (match) {
+          (incNb.wordIds || []).forEach((wid) => {
+            if (!match.wordIds.includes(wid)) match.wordIds.push(wid);
+          });
+        } else {
+          state.notebooks.push({
+            id: incNb.id || "nb_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+            name: incNb.name,
+            wordIds: Array.isArray(incNb.wordIds) ? incNb.wordIds.slice() : []
+          });
+        }
+      });
+    }
+
+    if (Array.isArray(p.savedGrammarIds)) {
+      p.savedGrammarIds.forEach((id) => {
+        if (!state.savedGrammarIds.includes(id)) state.savedGrammarIds.push(id);
+      });
+    }
+    if (Array.isArray(p.masteredRadicals)) {
+      p.masteredRadicals.forEach((id) => {
+        if (!state.masteredRadicals.includes(id)) state.masteredRadicals.push(id);
+      });
+    }
+    if (p.completedLessons && typeof p.completedLessons === "object") {
+      Object.assign(state.completedLessons, p.completedLessons);
+    }
+    if (p.lessonSkills && typeof p.lessonSkills === "object") {
+      Object.keys(p.lessonSkills).forEach((k) => {
+        state.lessonSkills[k] = {
+          ...(state.lessonSkills[k] || {}),
+          ...p.lessonSkills[k],
+          dlgQuizAnswers: {
+            ...((state.lessonSkills[k] && state.lessonSkills[k].dlgQuizAnswers) || {}),
+            ...((p.lessonSkills[k] && p.lessonSkills[k].dlgQuizAnswers) || {})
+          }
+        };
+      });
+    }
+    if (p.matchBestTimes && typeof p.matchBestTimes === "object") {
+      Object.keys(p.matchBestTimes).forEach((k) => {
+        const v = Number(p.matchBestTimes[k]);
+        if (v > 0 && (!state.matchBestTimes[k] || v < state.matchBestTimes[k])) {
+          state.matchBestTimes[k] = v;
+        }
+      });
+    }
+    if (p.dailyActivity && typeof p.dailyActivity === "object") {
+      Object.keys(p.dailyActivity).forEach((day) => {
+        state.dailyActivity[day] = Math.max(state.dailyActivity[day] || 0, Number(p.dailyActivity[day]) || 0);
+      });
+    }
+    if (Array.isArray(p.examHistory)) {
+      const seenIds = new Set(state.examHistory.map((e) => e.id));
+      p.examHistory.forEach((ex) => {
+        if (ex && ex.id && !seenIds.has(ex.id)) {
+          seenIds.add(ex.id);
+          state.examHistory.push(ex);
+        }
+      });
+      state.examHistory = state.examHistory.slice(0, 30);
+    }
+
+    state.xp = Math.max(state.xp || 0, Number(p.xp) || 0);
+    state.streakDays = Math.max(state.streakDays || 0, Number(p.streakDays) || 0);
+    state.bestStreak = Math.max(state.bestStreak || 0, Number(p.bestStreak) || 0, state.streakDays);
+    if (p.lastCheckInDate && p.lastCheckInDate > (state.lastCheckInDate || "")) {
+      state.lastCheckInDate = p.lastCheckInDate;
+    }
+    if (p.activeBookId && DB && DB.getBook(p.activeBookId)) {
+      state.activeBookId = p.activeBookId;
+      if (p.activeLessonNum) state.activeLessonNum = Number(p.activeLessonNum) || 1;
+    }
+    return true;
+  }
+
+  // ==========================================================================
+  // INDEXEDDB MIRROR & PERSISTENT STORAGE PROTECTION
+  // ==========================================================================
+  function openIDB() {
+    if (idbInstance) return Promise.resolve(idbInstance);
+    if (typeof indexedDB === "undefined" || !indexedDB) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function (e) {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = function (e) {
+          idbInstance = e.target.result;
+          storageDiag.indexedDBOk = true;
+          resolve(idbInstance);
+        };
+        req.onerror = function () {
+          resolve(null);
+        };
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function writeToIDB(jsonStr) {
+    openIDB().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(jsonStr, IDB_KEY);
+        storageDiag.indexedDBOk = true;
+      } catch (e) {}
+    });
+  }
+
+  function recoverFromIDBIfRicher() {
+    openIDB().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, "readonly");
+        const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+        req.onsuccess = function () {
+          const raw = req.result;
+          if (!raw || typeof raw !== "string") return;
+          try {
+            const idbObj = JSON.parse(raw);
+            const curWeight = countProgressWeight(state);
+            const idbWeight = countProgressWeight(idbObj);
+            if (idbWeight > curWeight) {
+              mergeParsedState(idbObj);
+              storageDiag.recoveredFrom = "IndexedDB";
+              save(true);
+              hydrateListeners.forEach((fn) => {
+                try { fn(); } catch (e) {}
+              });
+            } else if (curWeight > 0 && idbWeight === 0) {
+              // Ensure existing localStorage progress is immediately mirrored into IndexedDB
+              writeToIDB(JSON.stringify(serializeState()));
+            }
+          } catch (e) {}
+        };
+      } catch (e) {}
+    });
+  }
+
+  function requestDurableStorage() {
+    try {
+      if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.persist === "function") {
+        navigator.storage.persist().then((granted) => {
+          storageDiag.persistedGranted = !!granted;
+        }).catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  function probeLocalStorage() {
+    try {
+      const k = "__tw_storage_probe__";
+      localStorage.setItem(k, "1");
+      const ok = localStorage.getItem(k) === "1";
+      localStorage.removeItem(k);
+      storageDiag.localStorageOk = ok;
+      return ok;
+    } catch (e) {
+      storageDiag.localStorageOk = false;
+      return false;
+    }
+  }
+
+  function migrateLegacyV3IfPresent() {
+    try {
+      const rawV3 = localStorage.getItem(LEGACY_V3_KEY);
+      if (!rawV3) return;
+      const v3 = JSON.parse(rawV3);
+      let migrated = false;
+      if (v3 && v3.wordMastery && typeof v3.wordMastery === "object") {
+        Object.keys(v3.wordMastery).forEach((oldId) => {
+          const rating = v3.wordMastery[oldId];
+          const m = /^v(\d+)_(\d+)$/.exec(oldId);
+          if (!m) return;
+          const newId = `dd1_l${m[1]}_w${m[2]}`;
+          if (DB && DB.WORD_BY_ID && DB.WORD_BY_ID[newId] && !state.wordFSRS[newId]) {
+            state.wordFSRS[newId] = {
+              rating: rating === "easy" || rating === "good" || rating === "hard" ? rating : "good",
+              reps: rating === "easy" ? 2 : 1,
+              intervalDays: rating === "easy" ? 4 : 1,
+              nextDue: Date.now() + (rating === "easy" ? 4 : 1) * 86400000,
+              wrongCount: rating === "hard" ? 1 : 0,
+              lastReviewed: Date.now()
+            };
+            migrated = true;
+          }
+        });
+      }
+      if (migrated) {
+        storageDiag.recoveredFrom = "Legacy v3";
+        save(true);
+      }
+    } catch (e) {}
+  }
+
   function load() {
+    probeLocalStorage();
+    let loaded = false;
+
+    // 1. Primary: localStorage
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const p = JSON.parse(raw);
-      if (p.activeBookId && DB.getBook(p.activeBookId)) state.activeBookId = p.activeBookId;
-      if (p.activeLessonNum) state.activeLessonNum = Number(p.activeLessonNum) || 1;
-      if (p.scriptMode === "tc" || p.scriptMode === "sc") state.scriptMode = p.scriptMode;
-      if (p.voiceGender) state.voiceGender = p.voiceGender;
-      if (typeof p.voiceRate === "number") state.voiceRate = p.voiceRate;
-      if (typeof p.customFemaleVoiceURI === "string") state.customFemaleVoiceURI = p.customFemaleVoiceURI;
-      if (typeof p.customMaleVoiceURI === "string") state.customMaleVoiceURI = p.customMaleVoiceURI;
-      if (typeof p.darkMode === "boolean") state.darkMode = p.darkMode;
-      if (p.wordFSRS && typeof p.wordFSRS === "object") state.wordFSRS = p.wordFSRS;
-      if (Array.isArray(p.notebooks) && p.notebooks.length) state.notebooks = p.notebooks;
-      if (Array.isArray(p.savedGrammarIds)) state.savedGrammarIds = p.savedGrammarIds;
-      if (Array.isArray(p.masteredRadicals)) state.masteredRadicals = p.masteredRadicals;
-      if (p.completedLessons && typeof p.completedLessons === "object") state.completedLessons = p.completedLessons;
-      if (typeof p.xp === "number") state.xp = p.xp;
-      if (typeof p.streakDays === "number") state.streakDays = p.streakDays;
-      if (typeof p.bestStreak === "number") state.bestStreak = p.bestStreak;
-      if (p.lastCheckInDate) state.lastCheckInDate = p.lastCheckInDate;
-      if (p.dailyActivity && typeof p.dailyActivity === "object") state.dailyActivity = p.dailyActivity;
-      if (Array.isArray(p.examHistory)) state.examHistory = p.examHistory;
+      if (raw) {
+        const p = JSON.parse(raw);
+        loaded = applyParsedState(p);
+        if (loaded) storageDiag.lastSavedAt = p.updatedAt || Date.now();
+      }
     } catch (e) {}
+
+    // 2. Fallback: window.name bridge (helps sandboxed iframes / strict private tabs across reloads)
+    if (!loaded || countProgressWeight(state) === 0) {
+      try {
+        if (typeof window !== "undefined" && typeof window.name === "string" && window.name.startsWith(WIN_NAME_PREFIX)) {
+          const p = JSON.parse(window.name.slice(WIN_NAME_PREFIX.length));
+          if (countProgressWeight(p) > countProgressWeight(state)) {
+            applyParsedState(p);
+            storageDiag.recoveredFrom = "Session Bridge";
+          }
+        }
+      } catch (e) {}
+    }
+
+    // 3. Migrate legacy v3 data if present
+    migrateLegacyV3IfPresent();
+
+    // 4. Async IndexedDB mirror check (restores automatically if localStorage was wiped)
+    recoverFromIDBIfRicher();
+
+    // 5. Request persistent storage quota from browser
+    requestDurableStorage();
   }
 
-  function save() {
+  function save(silent) {
+    state.updatedAt = Date.now();
+    const payloadObj = serializeState();
+    const jsonStr = JSON.stringify(payloadObj);
+
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          activeBookId: state.activeBookId,
-          activeLessonNum: state.activeLessonNum,
-          scriptMode: state.scriptMode,
-          voiceGender: state.voiceGender,
-          voiceRate: state.voiceRate,
-          customFemaleVoiceURI: state.customFemaleVoiceURI,
-          customMaleVoiceURI: state.customMaleVoiceURI,
-          darkMode: state.darkMode,
-          wordFSRS: state.wordFSRS,
-          notebooks: state.notebooks,
-          savedGrammarIds: state.savedGrammarIds,
-          masteredRadicals: state.masteredRadicals,
-          completedLessons: state.completedLessons,
-          xp: state.xp,
-          streakDays: state.streakDays,
-          bestStreak: state.bestStreak,
-          lastCheckInDate: state.lastCheckInDate,
-          dailyActivity: state.dailyActivity,
-          examHistory: state.examHistory
-        })
-      );
+      localStorage.setItem(STORAGE_KEY, jsonStr);
+      storageDiag.localStorageOk = true;
+    } catch (e) {
+      storageDiag.localStorageOk = false;
+    }
+
+    // Mirror to IndexedDB
+    writeToIDB(jsonStr);
+
+    // Mirror compact state to window.name when under 250KB
+    try {
+      if (typeof window !== "undefined" && jsonStr.length < 250000) {
+        window.name = WIN_NAME_PREFIX + jsonStr;
+      }
     } catch (e) {}
+
+    storageDiag.lastSavedAt = state.updatedAt;
+    if (!silent) {
+      saveListeners.forEach((fn) => {
+        try { fn(storageDiag); } catch (e) {}
+      });
+    }
   }
 
+  // Lifecycle hooks: flush on tab hide & sync across multiple open tabs
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => save(true));
+    window.addEventListener("storage", (e) => {
+      if (e && e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const incoming = JSON.parse(e.newValue);
+          if ((incoming.updatedAt || 0) > (state.updatedAt || 0)) {
+            mergeParsedState(incoming);
+            hydrateListeners.forEach((fn) => {
+              try { fn(); } catch (err) {}
+            });
+          }
+        } catch (err) {}
+      }
+    });
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") save(true);
+    });
+  }
+
+  // ==========================================================================
+  // CORE LEARNING & FSRS PROGRESS METHODS
+  // ==========================================================================
   function recordActivity(amount = 1, xpDelta = 2) {
     const tk = todayKey();
     state.dailyActivity[tk] = (state.dailyActivity[tk] || 0) + amount;
     state.xp += xpDelta;
     if (state.lastCheckInDate !== tk) {
-      // Auto increment streak on first activity of the day
       const yesterday = new Date(Date.now() - 86400000);
       const yk = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
       if (state.lastCheckInDate === yk) {
         state.streakDays += 1;
-      } else if (!state.lastCheckInDate) {
-        state.streakDays = 1;
       } else {
         state.streakDays = 1;
       }
@@ -4532,6 +4903,7 @@ window.AppStore = (function () {
 
   // FSRS 4-level rating: "forgot" (1) | "hard" (2) | "good" (3) | "easy" (4)
   function rateWordFSRS(wordId, rating) {
+    if (!wordId) return;
     const now = Date.now();
     const prev = state.wordFSRS[wordId] || {
       rating: "new",
@@ -4573,6 +4945,106 @@ window.AppStore = (function () {
     save();
   }
 
+  // Promotes a word when mastered via Match Game, MiZiGe Writing, Speaking, or Dictation
+  // Never downgrades an already higher rating (e.g. won't downgrade "easy" to "good")
+  function promoteWordFromPractice(wordId, minRating) {
+    if (!wordId) return false;
+    const target = minRating || "good";
+    const cur = state.wordFSRS[wordId];
+    const curRank = cur ? RATING_RANK[cur.rating] || 0 : 0;
+    const targetRank = RATING_RANK[target] || 3;
+    if (curRank >= targetRank) {
+      // Refresh review timestamp without downgrading
+      cur.lastReviewed = Date.now();
+      save();
+      return false;
+    }
+    rateWordFSRS(wordId, target);
+    return true;
+  }
+
+  // 1-click toggle in Vocabulary List: toggles word to "easy" (Thuộc) or resets if already "easy"
+  function toggleWordMastered(wordId) {
+    if (!wordId) return false;
+    const cur = state.wordFSRS[wordId];
+    if (cur && cur.rating === "easy") {
+      delete state.wordFSRS[wordId];
+      save();
+      return false;
+    }
+    rateWordFSRS(wordId, "easy");
+    return true;
+  }
+
+  function markAllLessonWords(bookId, lessonNum, rating) {
+    const lesson = DB.getLesson(bookId || state.activeBookId, lessonNum || state.activeLessonNum);
+    if (!lesson) return 0;
+    const r = rating || "easy";
+    const now = Date.now();
+    lesson.vocab.forEach((w) => {
+      state.wordFSRS[w.id] = {
+        rating: r,
+        reps: r === "easy" ? 2 : 1,
+        intervalDays: r === "easy" ? 4 : 2,
+        nextDue: now + (r === "easy" ? 4 : 2) * 86400000,
+        wrongCount: state.wordFSRS[w.id]?.wrongCount || 0,
+        lastReviewed: now
+      };
+    });
+    recordActivity(lesson.vocab.length, lesson.vocab.length * 2);
+    checkLessonCompletion();
+    save();
+    return lesson.vocab.length;
+  }
+
+  // Credits lesson vocabulary words appearing inside a mastered sentence (Dictation / Speaking / Dialogue Quiz)
+  function creditWordsInSentence(zhText, bookId, lessonNum) {
+    if (!zhText || !DB) return 0;
+    const trad = DB.toTraditional(String(zhText));
+    const lesson = DB.getLesson(bookId || state.activeBookId, lessonNum || state.activeLessonNum);
+    if (!lesson || !lesson.vocab) return 0;
+    let credited = 0;
+    lesson.vocab.forEach((w) => {
+      if (w.hz && trad.includes(w.hz)) {
+        if (promoteWordFromPractice(w.id, "good")) credited++;
+      }
+    });
+    return credited;
+  }
+
+  function getLessonSkillState(bookId, lessonNum) {
+    const key = `${bookId || state.activeBookId}_${lessonNum || state.activeLessonNum}`;
+    if (!state.lessonSkills[key]) {
+      state.lessonSkills[key] = {
+        dlgQuizAnswers: {},
+        dictationDone: 0,
+        speakDone: 0,
+        matchWins: 0
+      };
+    }
+    return state.lessonSkills[key];
+  }
+
+  function recordLessonSkill(skillKey, payload) {
+    const sk = getLessonSkillState(state.activeBookId, state.activeLessonNum);
+    if (skillKey === "dlgQuiz" && payload) {
+      sk.dlgQuizAnswers = { ...(sk.dlgQuizAnswers || {}), ...payload };
+    } else if (skillKey === "dictation") {
+      sk.dictationDone = (sk.dictationDone || 0) + 1;
+    } else if (skillKey === "speak") {
+      sk.speakDone = (sk.speakDone || 0) + 1;
+    } else if (skillKey === "matchWin") {
+      sk.matchWins = (sk.matchWins || 0) + 1;
+      if (payload && payload.pairs && payload.seconds) {
+        const p = String(payload.pairs);
+        if (!state.matchBestTimes[p] || payload.seconds < state.matchBestTimes[p]) {
+          state.matchBestTimes[p] = payload.seconds;
+        }
+      }
+    }
+    save();
+  }
+
   function checkLessonCompletion() {
     const lesson = getActiveLesson();
     const allReviewed = lesson.vocab.every((w) => {
@@ -4610,9 +5082,11 @@ window.AppStore = (function () {
     });
 
     const studied = easy + good + hard + forgot;
+    const mastered = easy + good;
     return {
       total: list.length,
       studied,
+      mastered,
       unseen,
       easy,
       good,
@@ -4620,6 +5094,15 @@ window.AppStore = (function () {
       forgot,
       due
     };
+  }
+
+  function computeProgressPct(summary) {
+    if (!summary || !summary.total) return 0;
+    const weighted = summary.easy + summary.good + summary.hard * 0.4 + summary.forgot * 0.15;
+    let pct = Math.round((weighted / summary.total) * 100);
+    // Guarantee non-zero % as soon as the learner has studied at least 1 word
+    if (summary.studied > 0 && pct === 0) pct = 1;
+    return Math.min(100, pct);
   }
 
   function getDueWords(scope) {
@@ -4631,7 +5114,6 @@ window.AppStore = (function () {
       return st.rating === "forgot" || st.rating === "hard" || (st.nextDue && st.nextDue <= now);
     });
     if (due.length > 0) return due;
-    // Fallback to current lesson words so review is never empty
     return getActiveLessonWords();
   }
 
@@ -4647,14 +5129,14 @@ window.AppStore = (function () {
     const words = [];
     book.lessons.forEach((l) => l.vocab.forEach((w) => words.push(w)));
     const summary = getMemorySummary(words);
-    const pct = words.length ? Math.round(((summary.good + summary.easy) / words.length) * 100) : 0;
+    const pct = computeProgressPct(summary);
     return { ...summary, pct };
   }
 
   function getLessonProgress(bookId, lessonNum) {
     const lesson = DB.getLesson(bookId, lessonNum);
     const summary = getMemorySummary(lesson.vocab);
-    const pct = lesson.vocab.length ? Math.round(((summary.good + summary.easy) / lesson.vocab.length) * 100) : 0;
+    const pct = computeProgressPct(summary);
     return { ...summary, pct };
   }
 
@@ -4742,6 +5224,107 @@ window.AppStore = (function () {
     return { lv, title, xp, nextLvXp: lv * 100, pct: xp % 100 };
   }
 
+  // ==========================================================================
+  // EXPORT / IMPORT BACKUP FILE (.JSON) & UTF-8 SYNC CODE
+  // ==========================================================================
+  function utf8ToBase64(str) {
+    if (typeof TextEncoder !== "undefined" && typeof btoa === "function") {
+      const bytes = new TextEncoder().encode(str);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(str, "utf8").toString("base64");
+    }
+    return btoa(unescape(encodeURIComponent(str)));
+  }
+
+  function base64ToUtf8(b64) {
+    if (typeof TextDecoder !== "undefined" && typeof atob === "function") {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(b64, "base64").toString("utf8");
+    }
+    return decodeURIComponent(escape(atob(b64)));
+  }
+
+  function exportBackupJSON() {
+    const payload = {
+      app: "繁體華語通",
+      exportedAt: new Date().toISOString(),
+      ...serializeState()
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  function exportSyncCode() {
+    const compact = JSON.stringify(serializeState());
+    return "TW4-" + utf8ToBase64(compact);
+  }
+
+  function importBackupData(rawInput, mode) {
+    const clean = String(rawInput || "").trim();
+    if (!clean) return { ok: false, error: "Dữ liệu sao lưu đang trống." };
+
+    let parsed = null;
+    try {
+      if (clean.startsWith("TW4-")) {
+        const jsonStr = base64ToUtf8(clean.slice(4).replace(/\s+/g, ""));
+        parsed = JSON.parse(jsonStr);
+      } else {
+        parsed = JSON.parse(clean);
+      }
+    } catch (e) {
+      return { ok: false, error: "Mã đồng bộ hoặc tệp JSON không hợp lệ. Hãy kiểm tra lại!" };
+    }
+
+    if (!parsed || typeof parsed !== "object" || (!parsed.wordFSRS && typeof parsed.xp !== "number")) {
+      return { ok: false, error: "Không tìm thấy dữ liệu tiến độ học tập hợp lệ trong bản sao lưu." };
+    }
+
+    if (mode === "overwrite") {
+      state.wordFSRS = {};
+      state.completedLessons = {};
+      state.lessonSkills = {};
+      applyParsedState(parsed);
+    } else {
+      mergeParsedState(parsed);
+    }
+    checkLessonCompletion();
+    save();
+    const mem = getMemorySummary();
+    return {
+      ok: true,
+      studied: mem.studied,
+      mastered: mem.mastered,
+      xp: state.xp
+    };
+  }
+
+  function getStorageDiagnostics() {
+    const mem = getMemorySummary();
+    return {
+      ...storageDiag,
+      studiedWords: mem.studied,
+      masteredWords: mem.mastered,
+      xp: state.xp,
+      streakDays: state.streakDays
+    };
+  }
+
+  function onSave(fn) {
+    if (typeof fn === "function") saveListeners.push(fn);
+  }
+
+  function onHydrate(fn) {
+    if (typeof fn === "function") hydrateListeners.push(fn);
+  }
+
   load();
 
   return {
@@ -4755,6 +5338,12 @@ window.AppStore = (function () {
     setBookLesson,
     getActiveLessonWords,
     rateWordFSRS,
+    promoteWordFromPractice,
+    toggleWordMastered,
+    markAllLessonWords,
+    creditWordsInSentence,
+    getLessonSkillState,
+    recordLessonSkill,
     getMemorySummary,
     getDueWords,
     getHardWords,
@@ -4768,7 +5357,13 @@ window.AppStore = (function () {
     toggleMasteredRadical,
     saveExamResult,
     getWeeklyActivity,
-    getLevelInfo
+    getLevelInfo,
+    exportBackupJSON,
+    exportSyncCode,
+    importBackupData,
+    getStorageDiagnostics,
+    onSave,
+    onHydrate
   };
 })();
 
@@ -6098,7 +6693,7 @@ window.PracticeStudio = (function () {
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
             <span class="tag tag-primary">${esc(book.title)} • ${esc(book.tocflBand)}</span>
-            <span class="tag tag-jade">Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.good + prog.easy}/${prog.total} từ)</span>
+            <span id="practice-prog-badge" class="tag tag-jade">Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` • ${prog.studied} đã ôn` : ""})</span>
           </div>
           <h1 class="hanzi">Bài ${lesson.num}: ${esc(fmt(lesson.titleZh))} — <span style="font-family:var(--font-sans);font-weight:700;font-size:18px;color:var(--text-secondary);">${esc(lesson.titleVi)}</span></h1>
           <p>${esc(lesson.topic)}</p>
@@ -6159,10 +6754,11 @@ window.PracticeStudio = (function () {
     return `
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
-          <input type="text" class="input-field" style="max-width:340px;" value="${esc(st.vocabSearch)}" placeholder="🔍 Lọc từ trong Bài ${lesson.num}..." oninput="PracticeStudio.setVocabSearch(this.value)" />
+          <input type="text" class="input-field" style="max-width:320px;" value="${esc(st.vocabSearch)}" placeholder="🔍 Lọc từ trong Bài ${lesson.num}..." oninput="PracticeStudio.setVocabSearch(this.value)" />
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button onclick="PracticeStudio.setTab('flashcard')" class="btn btn-sm btn-primary">🗂️ Học Flashcard bài này</button>
             <button onclick="PracticeStudio.setTab('quiz')" class="btn btn-sm btn-outline">🀄 Ghép thẻ Hán tự ⟷ Pinyin</button>
+            <button onclick="PracticeStudio.markLessonMastered()" class="btn btn-sm btn-subtle" title="Đánh dấu đã thuộc toàn bộ từ trong bài này">✓ Thuộc cả bài</button>
           </div>
         </div>
 
@@ -6170,17 +6766,19 @@ window.PracticeStudio = (function () {
           ${filtered
             .map((w) => {
               const fs = Store.state.wordFSRS[w.id];
+              const isEasy = fs?.rating === "easy";
+              const isGood = fs?.rating === "good";
               const badge =
-                fs?.rating === "easy"
-                  ? `<span class="tag tag-jade">Thuộc</span>`
-                  : fs?.rating === "good"
-                  ? `<span class="tag tag-ocean">Đang nhớ</span>`
+                isEasy
+                  ? `<span class="tag tag-jade">✓ Thuộc</span>`
+                  : isGood
+                  ? `<span class="tag tag-ocean">✓ Đang nhớ</span>`
                   : fs?.rating === "hard" || fs?.rating === "forgot"
                   ? `<span class="tag tag-amber">Cần ôn</span>`
                   : `<span class="tag">Mới</span>`;
               const saved = Store.isWordSavedAnywhere(w.id);
               return `
-              <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;">
+              <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;${isEasy || isGood ? "border-color:var(--jade-border);" : ""}">
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                   <div>
                     <span class="hanzi" style="font-size:24px;font-weight:900;cursor:pointer;" onclick="VoiceService.speak('${escJs(w.hz)}')" title="Bấm để nghe">${esc(fmt(w.hz))}</span>
@@ -6206,7 +6804,8 @@ window.PracticeStudio = (function () {
                 }
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
                   <button onclick="VoiceService.speak('${escJs(w.hz)}')" class="tag tag-primary">🔊 Nghe</button>
-                  <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="tag">📖 3 ví dụ &amp; Bộ thủ</button>
+                  <button onclick="PracticeStudio.toggleVocabMastered('${escJs(w.id)}')" class="tag ${isEasy ? "tag-jade" : ""}">${isEasy ? "✅ Đã thuộc" : "✓ Đánh dấu thuộc"}</button>
+                  <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="tag">📖 3 VD</button>
                   <button onclick="App.openNotebookModal('${escJs(w.id)}')" class="tag ${saved ? "tag-amber" : ""}">${saved ? "⭐ Đã lưu" : "☆ Sổ tay"}</button>
                 </div>
               </div>`;
@@ -6222,6 +6821,22 @@ window.PracticeStudio = (function () {
     render();
   }
 
+  function toggleVocabMastered(wordId) {
+    const marked = Store.toggleWordMastered(wordId);
+    Voice.playEffect(marked ? "win" : "pop");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+
+  function markLessonMastered() {
+    const b = Store.getActiveBook();
+    const l = Store.getActiveLesson();
+    Store.markAllLessonWords(b.id, l.num, "easy");
+    Voice.playEffect("complete");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+
   // ==========================================================================
   // TAB 2: 3D FSRS FLASHCARD (Taiwan Diary style + Self-Masking Pinyin/Vi)
   // ==========================================================================
@@ -6233,6 +6848,19 @@ window.PracticeStudio = (function () {
     const item = deck[st.fcIdx];
     const summary = Store.getMemorySummary(deck);
     const saved = Store.isWordSavedAnywhere(item.id);
+    const curFsrs = Store.state.wordFSRS[item.id];
+    const curRating = curFsrs ? curFsrs.rating : "";
+
+    const curStatusBadge =
+      curRating === "easy"
+        ? `<span class="tag tag-jade">✅ Đã lưu: Thuộc</span>`
+        : curRating === "good"
+        ? `<span class="tag tag-ocean">✓ Đã lưu: Nhớ</span>`
+        : curRating === "hard"
+        ? `<span class="tag tag-amber">⚠️ Đã lưu: Khó</span>`
+        : curRating === "forgot"
+        ? `<span class="tag tag-primary">↻ Đã lưu: Quên</span>`
+        : `<span class="tag">○ Chưa lưu mức nhớ</span>`;
 
     // Find sentence containing this word in lesson dialogue
     const dlgMatch = (lesson.dialogue || []).find((l) => l.zh.includes(item.hz));
@@ -6270,9 +6898,9 @@ window.PracticeStudio = (function () {
 
         <!-- Flip Card -->
         <div class="fc-card" onclick="PracticeStudio.flipCard()">
-          <div style="position:absolute;top:14px;left:16px;display:flex;gap:6px;">
+          <div style="position:absolute;top:14px;left:16px;display:flex;gap:6px;flex-wrap:wrap;">
             <span class="tag">${esc(item.tocfl || "A1")}</span>
-            <span class="tag">${st.fcFlipped ? "Mặt sau • Chi tiết" : "Mặt trước • Chữ Hán"}</span>
+            ${curStatusBadge}
           </div>
           <div style="position:absolute;top:14px;right:16px;display:flex;gap:6px;">
             <button onclick="event.stopPropagation(); VoiceService.speak('${escJs(item.hz)}', 'female')" class="btn btn-sm btn-outline">👩 Nữ</button>
@@ -6292,7 +6920,7 @@ window.PracticeStudio = (function () {
                 </div>
                 ${pyContent}
                 <div style="margin-top:8px;">${viContent}</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:16px;">👆 Nhấn thẻ hoặc bấm <kbd style="padding:1px 5px;border:1px solid var(--border-strong);border-radius:4px;">Space</kbd> để lật xem ví dụ &amp; câu hội thoại</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:16px;">👆 Nhấn thẻ (<kbd style="padding:1px 5px;border:1px solid var(--border-strong);border-radius:4px;">Space</kbd>) để xem ví dụ • Bấm <b>1–4</b> bên dưới để lưu tiến độ nhớ FSRS</div>
               `
               : `
                 <div class="hanzi" style="font-size:36px;font-weight:900;margin-top:16px;">${esc(fmt(item.hz))} <span style="font-size:18px;color:var(--primary);font-family:var(--font-sans);">(${esc(item.py)})</span></div>
@@ -6332,25 +6960,28 @@ window.PracticeStudio = (function () {
 
         <!-- FSRS 4-Level Rating Bar (1 Quên • 2 Khó • 3 Nhớ • 4 Thuộc) -->
         <div class="fc-fsrs-bar">
-          <button onclick="PracticeStudio.rateCard('forgot')" class="fsrs-btn r-forgot">
+          <button onclick="PracticeStudio.rateCard('forgot')" class="fsrs-btn r-forgot" style="${curRating === "forgot" ? "border-color:var(--primary);background:var(--primary-soft);" : ""}">
             <span>1 • Quên</span><small>Ôn lại ngay</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('hard')" class="fsrs-btn r-hard">
+          <button onclick="PracticeStudio.rateCard('hard')" class="fsrs-btn r-hard" style="${curRating === "hard" ? "border-color:var(--amber);background:var(--amber-soft);" : ""}">
             <span>2 • Khó</span><small>~12 giờ</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('good')" class="fsrs-btn r-good">
-            <span>3 • Nhớ</span><small>1–3 ngày</small>
+          <button onclick="PracticeStudio.rateCard('good')" class="fsrs-btn r-good" style="${curRating === "good" ? "border-color:var(--ocean);background:var(--ocean-soft);" : ""}">
+            <span>3 • Nhớ</span><small>Lưu tiến độ ✓</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('easy')" class="fsrs-btn r-easy">
-            <span>4 • Thuộc</span><small>4+ ngày</small>
+          <button onclick="PracticeStudio.rateCard('easy')" class="fsrs-btn r-easy" style="${curRating === "easy" ? "border-color:var(--jade);background:var(--jade-soft);" : ""}">
+            <span>4 • Thuộc</span><small>Đã thuộc lòng ✓</small>
           </button>
         </div>
 
         <!-- Navigation & Shortcuts -->
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;">
           <button onclick="PracticeStudio.stepCard(-1)" class="btn btn-outline">⬅ Thẻ trước</button>
-          <span style="font-size:12px;color:var(--text-muted);">Phím tắt: <b>Space</b> lật • <b>← →</b> chuyển • <b>Enter</b> nghe • <b>1-4</b> đánh giá FSRS</span>
-          <button onclick="PracticeStudio.stepCard(1)" class="btn btn-primary">Thẻ tiếp ➔</button>
+          <span style="font-size:12px;color:var(--text-muted);">Phím tắt: <b>Space</b> lật • <b>← →</b> xem • <b>1-4</b> lưu mức nhớ FSRS</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button onclick="PracticeStudio.stepCard(1)" class="btn btn-outline">Xem tiếp ➔</button>
+            <button onclick="PracticeStudio.rateCard('easy')" class="btn btn-jade">✅ Đã thuộc &amp; Tiếp ➔</button>
+          </div>
         </div>
       </div>
     `;
@@ -6491,7 +7122,8 @@ window.PracticeStudio = (function () {
                 <div style="display:flex;flex-direction:column;gap:14px;">
                   ${qs
                     .map((item, qIdx) => {
-                      const picked = st.dlgQuizAnswers[qIdx];
+                      const savedQuiz = (Store.getLessonSkillState().dlgQuizAnswers || {});
+                      const picked = savedQuiz[qIdx] !== undefined ? savedQuiz[qIdx] : st.dlgQuizAnswers[qIdx];
                       const answered = picked !== undefined;
                       return `
                       <div class="card-compact" style="background:var(--bg-subtle);">
@@ -6514,7 +7146,7 @@ window.PracticeStudio = (function () {
                         ${
                           answered
                             ? `<div style="margin-top:8px;font-size:13px;font-weight:700;color:${picked === item.correctIdx ? "var(--jade)" : "var(--primary-text)"};">
-                                ${picked === item.correctIdx ? "✅ Chính xác!" : "❌ Chưa đúng."} ${esc(item.explain)}
+                                ${picked === item.correctIdx ? "✅ Chính xác! Đã lưu kết quả." : "❌ Chưa đúng."} ${esc(item.explain)}
                               </div>`
                             : ""
                         }
@@ -6611,9 +7243,14 @@ window.PracticeStudio = (function () {
     const item = (Store.getActiveLesson().questions || [])[qIdx];
     if (!item) return;
     st.dlgQuizAnswers[qIdx] = oIdx;
+    Store.recordLessonSkill("dlgQuiz", { [qIdx]: oIdx });
     const ok = oIdx === item.correctIdx;
     Voice.playEffect(ok ? "win" : "wrong");
+    if (ok) {
+      Store.creditWordsInSentence(`${item.qZh || ""} ${(item.options && item.options[item.correctIdx]) || ""}`);
+    }
     Store.recordActivity(1, ok ? 4 : 1);
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     render();
   }
 
@@ -6719,8 +7356,9 @@ window.PracticeStudio = (function () {
     if (val === item.hz) {
       Voice.playEffect("win");
       Voice.speak(item.hz);
-      Store.rateWordFSRS(item.id, "good");
-      st.writeTypedFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;">✅ Chính xác tuyệt đối: <span class="hanzi">${esc(fmt(item.hz))}</span> (${esc(item.py)})!</div>`;
+      Store.promoteWordFromPractice(item.id, "good");
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+      st.writeTypedFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;">✅ Chính xác tuyệt đối: <span class="hanzi">${esc(fmt(item.hz))}</span> (${esc(item.py)}) — đã lưu tiến độ nhớ!</div>`;
       render();
       setTimeout(() => {
         if (st.tab === "writing" && st.writeMode === "type") stepWrite(1);
@@ -6728,6 +7366,7 @@ window.PracticeStudio = (function () {
     } else {
       Voice.playEffect("wrong");
       Store.rateWordFSRS(item.id, "hard");
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       st.writeTypedFeedback = `<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;">❌ Bạn gõ 「${esc(val)}」 — Đáp án đúng là: <span class="hanzi" style="font-size:18px;">${esc(fmt(item.hz))}</span></div>`;
       render();
     }
@@ -6852,9 +7491,21 @@ window.PracticeStudio = (function () {
     }
     Voice.playEffect("win");
     Voice.speak(ch);
-    Store.recordActivity(1, 3);
+    if (item && item.id) {
+      Store.promoteWordFromPractice(item.id, "good");
+    } else {
+      Store.recordActivity(1, 3);
+    }
+    const book = Store.getActiveBook();
+    const lesson = Store.getActiveLesson();
+    const prog = Store.getLessonProgress(book.id, lesson.num);
+    const progBadge = el("practice-prog-badge");
+    if (progBadge) {
+      progBadge.textContent = `Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` • ${prog.studied} đã ôn` : ""})`;
+    }
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     const score = Math.min(99, 80 + Math.min(18, st.writeStrokeCount * 3));
-    if (fb) fb.innerHTML = `<span style="color:var(--jade);">✅ Xuất sắc! Chữ 『${esc(ch)}』 (${st.writeStrokeCount} nét) đạt độ cân đối ${score}% trên ô Mễ Tự Cách!</span>`;
+    if (fb) fb.innerHTML = `<span style="color:var(--jade);">✅ Xuất sắc! Chữ 『${esc(ch)}』 (${st.writeStrokeCount} nét) đạt độ cân đối ${score}% — đã lưu tiến độ nhớ từ vựng!</span>`;
   }
 
   // ==========================================================================
@@ -7003,10 +7654,13 @@ window.PracticeStudio = (function () {
     if (cleanBuilt && cleanBuilt === cleanTarget) {
       Voice.playEffect("win");
       Voice.speak(line.zh);
+      Store.creditWordsInSentence(line.zh);
+      Store.recordLessonSkill("dictation");
       Store.recordActivity(1, 5);
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       st.dictFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <strong style="color:var(--jade);">✅ Chính xác 100%!</strong>
+          <strong style="color:var(--jade);">✅ Chính xác 100% — Đã lưu tiến độ từ vựng trong câu!</strong>
           <div class="hanzi" style="font-size:18px;font-weight:800;margin-top:2px;">${esc(fmt(line.zh))}</div>
           <div style="font-size:13px;color:var(--text-secondary);">${esc(line.py)} — "${esc(line.vi)}"</div>
         </div>
@@ -7357,7 +8011,9 @@ window.PracticeStudio = (function () {
   }
 
   function evaluateSpeech(override) {
-    const item = getSpeakList(Store.getActiveLesson())[st.speakIdx];
+    const lesson = Store.getActiveLesson();
+    const list = getSpeakList(lesson);
+    const item = list[st.speakIdx];
     if (!item) return;
     const raw = override !== undefined ? override : el("spk-input")?.value || st.speakLiveText;
     const res = Speech.gradeSpeech(item.zh, raw, {});
@@ -7365,7 +8021,17 @@ window.PracticeStudio = (function () {
     st.speakLastEval = res;
     st.speakStatus = `✅ Đã chấm xong: ${res.totalScore}%`;
     Store.state.stats.speakScores.push(res.totalScore);
+    if (res.totalScore >= 75) {
+      if (st.speakMode === "word") {
+        const w = Store.getActiveLessonWords()[st.speakIdx];
+        if (w && w.id) Store.promoteWordFromPractice(w.id, res.totalScore >= 90 ? "easy" : "good");
+      } else if (st.speakMode === "dialogue") {
+        Store.creditWordsInSentence(item.zh);
+      }
+      Store.recordLessonSkill("speak");
+    }
     Store.recordActivity(1, res.totalScore >= 80 ? 5 : 2);
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     Voice.playEffect(res.totalScore >= 80 ? "win" : "wrong");
     render();
   }
@@ -7453,13 +8119,15 @@ window.PracticeStudio = (function () {
     const totalPairs = Math.floor(st.matchCards.length / 2);
     const donePairs = Math.floor(st.matchMatched.size / 2);
     const allDone = st.matchCards.length > 0 && st.matchMatched.size === st.matchCards.length;
-    const best = st.matchBestTimes[st.matchPairCount];
+    const best =
+      (Store.state.matchBestTimes && Store.state.matchBestTimes[String(st.matchPairCount)]) ||
+      st.matchBestTimes[st.matchPairCount];
 
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
         <div>
           <strong style="font-size:15.5px;">Ghép cặp thuần Hán tự Phồn thể ⟷ Pinyin</strong>
-          <div style="font-size:13px;color:var(--text-secondary);">Bỏ hoàn toàn dịch nghĩa tiếng Việt và số bài để rèn phản xạ mặt chữ ⟷ âm đọc.</div>
+          <div style="font-size:13px;color:var(--text-secondary);">Bỏ hoàn toàn dịch nghĩa tiếng Việt và số bài • Mỗi cặp ghép đúng tự động lưu tiến độ nhớ từ vựng.</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <div class="segmented">
@@ -7486,7 +8154,7 @@ window.PracticeStudio = (function () {
       ${
         allDone
           ? `<div class="card-compact" style="text-align:center;padding:24px;background:var(--jade-soft);border-color:var(--jade-border);">
-              <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự ⟷ Pinyin xuất sắc!</div>
+              <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự ⟷ Pinyin — Đã lưu tiến độ từ vựng!</div>
               <div style="font-size:14px;color:var(--text-secondary);margin-bottom:14px;">
                 ⏱️ Thời gian: <b>${formatMMSS(st.matchSeconds)}</b> • 🔥 Max Combo: <b>x${st.matchMaxCombo}</b> • 🎯 Độ chính xác: <b>${st.matchMoves ? Math.round((totalPairs / st.matchMoves) * 100) : 100}%</b>
               </div>
@@ -7540,15 +8208,18 @@ window.PracticeStudio = (function () {
       Voice.speak(card.hz);
       st.matchMatched.add(fIdx);
       st.matchMatched.add(idx);
-      Store.recordActivity(1, 3);
+      // Save word FSRS mastery automatically when pair is matched!
+      Store.promoteWordFromPractice(card.id, "good");
       if (st.matchMatched.size === st.matchCards.length) {
         if (st.matchTimer) clearInterval(st.matchTimer);
         const totalPairs = Math.floor(st.matchCards.length / 2);
         if (!st.matchBestTimes[totalPairs] || st.matchSeconds < st.matchBestTimes[totalPairs]) {
           st.matchBestTimes[totalPairs] = st.matchSeconds;
         }
+        Store.recordLessonSkill("matchWin", { pairs: totalPairs, seconds: st.matchSeconds });
         Voice.playEffect("complete");
       }
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       render();
     } else {
       st.matchCombo = 0;
@@ -7654,7 +8325,7 @@ window.PracticeStudio = (function () {
     if (ok) {
       st.toneRight++;
       st.toneCombo++;
-      if (q.wordId) Store.rateWordFSRS(q.wordId, "good");
+      if (q.wordId) Store.promoteWordFromPractice(q.wordId, "good");
       Voice.playEffect("win");
       Voice.speak(q.hz);
       st.toneFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -7671,6 +8342,7 @@ window.PracticeStudio = (function () {
         <button onclick="PracticeStudio.nextToneAndRender()" class="btn btn-sm btn-outline">Câu tiếp ➔</button>
       </div>`;
     }
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     render();
   }
 
@@ -7709,6 +8381,7 @@ window.PracticeStudio = (function () {
     if (!item) return;
     const ok = st.quickOptions[idx] === item.vi;
     Store.rateWordFSRS(item.id, ok ? "easy" : "hard");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     Voice.playEffect(ok ? "win" : "wrong");
     Voice.speak(item.hz);
     st.quickFeedback = ok
@@ -7750,6 +8423,8 @@ window.PracticeStudio = (function () {
     stopTimers,
     render,
     setVocabSearch,
+    toggleVocabMastered,
+    markLessonMastered,
     flipCard,
     stepCard,
     rateCard,
@@ -7976,6 +8651,18 @@ window.App = (function () {
     const streakBtn = el("top-streak-btn");
     if (streakBtn) {
       streakBtn.textContent = `🔥 ${Store.state.streakDays} ngày • ${Store.state.xp} XP`;
+    }
+
+    const backupBtn = el("top-backup-btn");
+    if (backupBtn && Store.getStorageDiagnostics) {
+      const d = Store.getStorageDiagnostics();
+      if (d.localStorageOk || d.indexedDBOk) {
+        backupBtn.textContent = d.studiedWords > 0 ? `💾 Đã lưu (${d.studiedWords} từ)` : "💾 Đã lưu";
+        backupBtn.className = "pill-btn pill-jade";
+      } else {
+        backupBtn.textContent = "⚠️ Bấm sao lưu";
+        backupBtn.className = "pill-btn pill-amber";
+      }
     }
 
     const dueBadge = el("nav-due-badge");
@@ -8228,7 +8915,7 @@ window.App = (function () {
                   <div style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">${esc(b.subtitle)}</div>
                   <div>
                     <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;margin-bottom:4px;">
-                      <span>${b.lessons.length} bài • ${prog.total} từ</span>
+                      <span>${b.lessons.length} bài • ${prog.studied > 0 ? `${prog.studied}/${prog.total} đã học` : `${prog.total} từ`}</span>
                       <span style="color:var(--jade);">${prog.pct}% thuộc</span>
                     </div>
                     <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;background:${esc(b.color)};"></div></div>
@@ -8276,14 +8963,18 @@ window.App = (function () {
               <div class="progress-fill" style="width:${lv.pct}%;background:var(--primary);"></div>
             </div>
 
-            <button onclick="App.doCheckIn()" ${checkedIn ? "disabled" : ""} class="btn ${checkedIn ? "btn-subtle" : "btn-primary"}" style="width:100%;margin-bottom:12px;">
+            <button onclick="App.doCheckIn()" ${checkedIn ? "disabled" : ""} class="btn ${checkedIn ? "btn-subtle" : "btn-primary"}" style="width:100%;margin-bottom:8px;">
               ${checkedIn ? "✅ Đã điểm danh hôm nay" : "✨ Điểm danh hàng ngày (+5 XP)"}
+            </button>
+
+            <button onclick="App.openBackupModal()" class="btn btn-sm btn-outline" style="width:100%;margin-bottom:12px;">
+              💾 Sao lưu &amp; Đồng bộ tiến độ
             </button>
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
               <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
                 <div style="font-size:20px;font-weight:900;color:var(--jade);">${mem.easy + mem.good}</div>
-                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Từ đã nhớ</div>
+                <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Từ đã nhớ (${mem.studied} đã học)</div>
               </div>
               <div class="card-compact" style="background:var(--bg-subtle);text-align:center;padding:10px;">
                 <div style="font-size:20px;font-weight:900;color:var(--primary);">${mem.due}</div>
@@ -8461,7 +9152,7 @@ window.App = (function () {
                   </div>
                   <div>
                     <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;margin-bottom:4px;">
-                      <span style="color:var(--text-muted);">Tiến độ FSRS</span>
+                      <span style="color:var(--text-muted);">Tiến độ: ${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` (${prog.studied} đã ôn)` : ""}</span>
                       <span style="color:var(--jade);">${prog.pct}%</span>
                     </div>
                     <div class="progress-track"><div class="progress-fill" style="width:${prog.pct}%;"></div></div>
@@ -10683,6 +11374,160 @@ window.App = (function () {
   }
 
   // ==========================================================================
+  // MODAL 5: BACKUP, RESTORE & CROSS-DEVICE SYNC CENTER
+  // ==========================================================================
+  let saveFlashTimer = null;
+
+  function flashTopSaveBadge() {
+    const btn = el("top-backup-btn");
+    if (!btn) return;
+    btn.textContent = "💾 Vừa lưu ✓";
+    btn.className = "pill-btn pill-jade";
+    if (saveFlashTimer) clearTimeout(saveFlashTimer);
+    saveFlashTimer = setTimeout(() => {
+      syncTopBar();
+    }, 1800);
+  }
+
+  function renderBackupModalBody(feedbackHtml) {
+    const body = el("backup-modal-body");
+    if (!body) return;
+    const diag = Store.getStorageDiagnostics();
+    const syncCode = Store.exportSyncCode();
+    const lastSavedStr = diag.lastSavedAt
+      ? new Date(diag.lastSavedAt).toLocaleTimeString("vi-VN") + " • " + new Date(diag.lastSavedAt).toLocaleDateString("vi-VN")
+      : "Chưa có thao tác mới";
+
+    const storageOk = diag.localStorageOk || diag.indexedDBOk;
+
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="card-compact" style="background:${storageOk ? "var(--jade-soft)" : "var(--amber-soft)"};border-color:${storageOk ? "var(--jade-border)" : "var(--amber-border)"};font-size:13px;line-height:1.5;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+            <strong style="color:${storageOk ? "var(--jade)" : "var(--amber)"};">
+              ${storageOk ? "✅ Đang bật Lưu Kép Tự Động (localStorage + IndexedDB)" : "⚠️ Trình duyệt đang chặn lưu cục bộ (Ẩn danh / Iframe)"}
+            </strong>
+            <span class="tag">${esc(lastSavedStr)}</span>
+          </div>
+          <div style="color:var(--text-secondary);">
+            Đang lưu trên trình duyệt này: <strong>${diag.studiedWords} từ đã học</strong> (${diag.masteredWords} từ thuộc) • <strong>${diag.xp} XP</strong> • Chuỗi <strong>${diag.streakDays} ngày</strong>.
+            ${diag.recoveredFrom ? `<br /><span style="color:var(--jade);font-weight:700;">🔄 Đã tự động khôi phục dữ liệu từ ${esc(diag.recoveredFrom)}!</span>` : ""}
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:6px;">
+            💡 <em>Lưu ý:</em> Dữ liệu được lưu riêng trên từng trình duyệt/thiết bị (không cần tài khoản). Nếu bạn đổi sang điện thoại, máy tính khác, hoặc xóa dữ liệu duyệt web, hãy dùng <strong>Tệp sao lưu</strong> hoặc <strong>Mã đồng bộ</strong> bên dưới.
+          </div>
+        </div>
+
+        ${feedbackHtml || ""}
+
+        <!-- 1. File Backup / Restore -->
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <strong style="font-size:13.5px;display:block;margin-bottom:8px;">1. Sao lưu &amp; Khôi phục bằng Tệp (.json)</strong>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.downloadBackupFile()" class="btn btn-sm btn-primary" style="flex:1;">📥 Tải tệp Sao lưu (.json)</button>
+            <button onclick="App.triggerRestoreFile()" class="btn btn-sm btn-outline" style="flex:1;">📤 Chọn tệp Khôi phục (.json)</button>
+            <input id="backup-file-input" type="file" accept=".json,application/json" class="hidden" onchange="App.handleRestoreFileInput(this)" />
+          </div>
+        </div>
+
+        <!-- 2. Quick Copy/Paste Sync Code -->
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:13.5px;">2. Mã đồng bộ nhanh (Máy tính ⟷ Điện thoại / Trình duyệt khác)</strong>
+            <button onclick="App.copySyncCode()" class="btn btn-sm btn-jade">📋 Sao chép mã hiện tại</button>
+          </div>
+          <input id="backup-sync-out" type="text" readonly class="input-field" style="font-size:12px;font-family:monospace;margin-bottom:10px;background:var(--surface);" value="${esc(syncCode)}" onclick="this.select()" />
+
+          <label style="font-size:12.5px;font-weight:700;color:var(--text-secondary);display:block;margin-bottom:5px;">Dán mã đồng bộ từ thiết bị/trình duyệt khác vào đây để khôi phục:</label>
+          <textarea id="backup-sync-in" rows="2" class="input-field" style="font-size:12.5px;font-family:monospace;margin-bottom:8px;" placeholder="Dán mã bắt đầu bằng TW4-... hoặc nội dung JSON vào đây"></textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="App.applySyncCode('merge')" class="btn btn-sm btn-primary" style="flex:1;">🔄 Gộp tiến độ thông minh (Giữ mức cao nhất)</button>
+            <button onclick="App.applySyncCode('overwrite')" class="btn btn-sm btn-outline">Ghi đè toàn bộ</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function openBackupModal() {
+    renderBackupModalBody("");
+    const m = el("modal-backup");
+    if (m) m.classList.remove("hidden");
+  }
+
+  function downloadBackupFile() {
+    const json = Store.exportBackupJSON();
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    a.href = url;
+    a.download = `tien-do-tieng-trung-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    Voice.playEffect("win");
+    renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">✅ Đã tải xuống tệp sao lưu <code>tien-do-tieng-trung-${stamp}.json</code>!</div>`);
+  }
+
+  function triggerRestoreFile() {
+    const inp = el("backup-file-input");
+    if (inp) inp.click();
+  }
+
+  function handleRestoreFileInput(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      const res = Store.importBackupData(e.target.result, "merge");
+      if (res.ok) {
+        Voice.playEffect("complete");
+        syncTopBar();
+        renderCurrentView();
+        renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">🎉 Khôi phục thành công! Hiện có ${res.studied} từ đã học (${res.mastered} thuộc) • ${res.xp} XP.</div>`);
+      } else {
+        Voice.playEffect("wrong");
+        renderBackupModalBody(`<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;font-size:13px;">❌ ${esc(res.error)}</div>`);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function copySyncCode() {
+    const code = Store.exportSyncCode();
+    const out = el("backup-sync-out");
+    if (out) {
+      out.value = code;
+      out.select();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).catch(() => {});
+    } else {
+      try { document.execCommand("copy"); } catch (e) {}
+    }
+    Voice.playEffect("win");
+    renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">📋 Đã sao chép Mã đồng bộ vào bộ nhớ tạm! Bạn có thể dán sang trình duyệt/thiết bị khác.</div>`);
+  }
+
+  function applySyncCode(mode) {
+    const inp = el("backup-sync-in");
+    const raw = inp ? inp.value : "";
+    const res = Store.importBackupData(raw, mode || "merge");
+    if (res.ok) {
+      Voice.playEffect("complete");
+      syncTopBar();
+      renderCurrentView();
+      renderBackupModalBody(`<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;font-size:13px;">🎉 Đồng bộ thành công! Hiện có ${res.studied} từ đã học (${res.mastered} thuộc) • ${res.xp} XP.</div>`);
+    } else {
+      Voice.playEffect("wrong");
+      renderBackupModalBody(`<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;font-size:13px;">❌ ${esc(res.error)}</div>`);
+    }
+  }
+
+  // ==========================================================================
   // INITIALIZATION & GLOBAL KEYBOARD SHORTCUTS
   // ==========================================================================
   function init() {
@@ -10690,6 +11535,19 @@ window.App = (function () {
     syncTopBar();
     syncNavHighlight();
     renderCurrentView();
+
+    if (Store && typeof Store.onSave === "function") {
+      Store.onSave(() => {
+        flashTopSaveBadge();
+      });
+    }
+    if (Store && typeof Store.onHydrate === "function") {
+      Store.onHydrate(() => {
+        applyTheme();
+        syncTopBar();
+        renderCurrentView();
+      });
+    }
 
     if (Voice && typeof Voice.setDiagnosticHandler === "function") {
       Voice.setDiagnosticHandler((msg) => showToast(msg, true));
@@ -10701,6 +11559,7 @@ window.App = (function () {
         closeModal("modal-tocfl-config");
         closeModal("modal-notebook");
         closeModal("modal-voice");
+        closeModal("modal-backup");
         toggleMobileSidebar(false);
         return;
       }
@@ -10732,6 +11591,12 @@ window.App = (function () {
     setVoiceRate,
     setCustomVoice,
     previewVoice,
+    openBackupModal,
+    downloadBackupFile,
+    triggerRestoreFile,
+    handleRestoreFileInput,
+    copySyncCode,
+    applySyncCode,
     hideToast,
     toggleTheme,
     toggleMobileSidebar,

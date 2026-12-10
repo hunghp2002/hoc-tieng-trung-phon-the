@@ -251,7 +251,7 @@ window.PracticeStudio = (function () {
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
             <span class="tag tag-primary">${esc(book.title)} • ${esc(book.tocflBand)}</span>
-            <span class="tag tag-jade">Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.good + prog.easy}/${prog.total} từ)</span>
+            <span id="practice-prog-badge" class="tag tag-jade">Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` • ${prog.studied} đã ôn` : ""})</span>
           </div>
           <h1 class="hanzi">Bài ${lesson.num}: ${esc(fmt(lesson.titleZh))} — <span style="font-family:var(--font-sans);font-weight:700;font-size:18px;color:var(--text-secondary);">${esc(lesson.titleVi)}</span></h1>
           <p>${esc(lesson.topic)}</p>
@@ -312,10 +312,11 @@ window.PracticeStudio = (function () {
     return `
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
-          <input type="text" class="input-field" style="max-width:340px;" value="${esc(st.vocabSearch)}" placeholder="🔍 Lọc từ trong Bài ${lesson.num}..." oninput="PracticeStudio.setVocabSearch(this.value)" />
+          <input type="text" class="input-field" style="max-width:320px;" value="${esc(st.vocabSearch)}" placeholder="🔍 Lọc từ trong Bài ${lesson.num}..." oninput="PracticeStudio.setVocabSearch(this.value)" />
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button onclick="PracticeStudio.setTab('flashcard')" class="btn btn-sm btn-primary">🗂️ Học Flashcard bài này</button>
             <button onclick="PracticeStudio.setTab('quiz')" class="btn btn-sm btn-outline">🀄 Ghép thẻ Hán tự ⟷ Pinyin</button>
+            <button onclick="PracticeStudio.markLessonMastered()" class="btn btn-sm btn-subtle" title="Đánh dấu đã thuộc toàn bộ từ trong bài này">✓ Thuộc cả bài</button>
           </div>
         </div>
 
@@ -323,17 +324,19 @@ window.PracticeStudio = (function () {
           ${filtered
             .map((w) => {
               const fs = Store.state.wordFSRS[w.id];
+              const isEasy = fs?.rating === "easy";
+              const isGood = fs?.rating === "good";
               const badge =
-                fs?.rating === "easy"
-                  ? `<span class="tag tag-jade">Thuộc</span>`
-                  : fs?.rating === "good"
-                  ? `<span class="tag tag-ocean">Đang nhớ</span>`
+                isEasy
+                  ? `<span class="tag tag-jade">✓ Thuộc</span>`
+                  : isGood
+                  ? `<span class="tag tag-ocean">✓ Đang nhớ</span>`
                   : fs?.rating === "hard" || fs?.rating === "forgot"
                   ? `<span class="tag tag-amber">Cần ôn</span>`
                   : `<span class="tag">Mới</span>`;
               const saved = Store.isWordSavedAnywhere(w.id);
               return `
-              <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;">
+              <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;${isEasy || isGood ? "border-color:var(--jade-border);" : ""}">
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                   <div>
                     <span class="hanzi" style="font-size:24px;font-weight:900;cursor:pointer;" onclick="VoiceService.speak('${escJs(w.hz)}')" title="Bấm để nghe">${esc(fmt(w.hz))}</span>
@@ -359,7 +362,8 @@ window.PracticeStudio = (function () {
                 }
                 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
                   <button onclick="VoiceService.speak('${escJs(w.hz)}')" class="tag tag-primary">🔊 Nghe</button>
-                  <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="tag">📖 3 ví dụ &amp; Bộ thủ</button>
+                  <button onclick="PracticeStudio.toggleVocabMastered('${escJs(w.id)}')" class="tag ${isEasy ? "tag-jade" : ""}">${isEasy ? "✅ Đã thuộc" : "✓ Đánh dấu thuộc"}</button>
+                  <button onclick="App.openExamplesModal('${escJs(w.hz)}')" class="tag">📖 3 VD</button>
                   <button onclick="App.openNotebookModal('${escJs(w.id)}')" class="tag ${saved ? "tag-amber" : ""}">${saved ? "⭐ Đã lưu" : "☆ Sổ tay"}</button>
                 </div>
               </div>`;
@@ -375,6 +379,22 @@ window.PracticeStudio = (function () {
     render();
   }
 
+  function toggleVocabMastered(wordId) {
+    const marked = Store.toggleWordMastered(wordId);
+    Voice.playEffect(marked ? "win" : "pop");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+
+  function markLessonMastered() {
+    const b = Store.getActiveBook();
+    const l = Store.getActiveLesson();
+    Store.markAllLessonWords(b.id, l.num, "easy");
+    Voice.playEffect("complete");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+
   // ==========================================================================
   // TAB 2: 3D FSRS FLASHCARD (Taiwan Diary style + Self-Masking Pinyin/Vi)
   // ==========================================================================
@@ -386,6 +406,19 @@ window.PracticeStudio = (function () {
     const item = deck[st.fcIdx];
     const summary = Store.getMemorySummary(deck);
     const saved = Store.isWordSavedAnywhere(item.id);
+    const curFsrs = Store.state.wordFSRS[item.id];
+    const curRating = curFsrs ? curFsrs.rating : "";
+
+    const curStatusBadge =
+      curRating === "easy"
+        ? `<span class="tag tag-jade">✅ Đã lưu: Thuộc</span>`
+        : curRating === "good"
+        ? `<span class="tag tag-ocean">✓ Đã lưu: Nhớ</span>`
+        : curRating === "hard"
+        ? `<span class="tag tag-amber">⚠️ Đã lưu: Khó</span>`
+        : curRating === "forgot"
+        ? `<span class="tag tag-primary">↻ Đã lưu: Quên</span>`
+        : `<span class="tag">○ Chưa lưu mức nhớ</span>`;
 
     // Find sentence containing this word in lesson dialogue
     const dlgMatch = (lesson.dialogue || []).find((l) => l.zh.includes(item.hz));
@@ -423,9 +456,9 @@ window.PracticeStudio = (function () {
 
         <!-- Flip Card -->
         <div class="fc-card" onclick="PracticeStudio.flipCard()">
-          <div style="position:absolute;top:14px;left:16px;display:flex;gap:6px;">
+          <div style="position:absolute;top:14px;left:16px;display:flex;gap:6px;flex-wrap:wrap;">
             <span class="tag">${esc(item.tocfl || "A1")}</span>
-            <span class="tag">${st.fcFlipped ? "Mặt sau • Chi tiết" : "Mặt trước • Chữ Hán"}</span>
+            ${curStatusBadge}
           </div>
           <div style="position:absolute;top:14px;right:16px;display:flex;gap:6px;">
             <button onclick="event.stopPropagation(); VoiceService.speak('${escJs(item.hz)}', 'female')" class="btn btn-sm btn-outline">👩 Nữ</button>
@@ -445,7 +478,7 @@ window.PracticeStudio = (function () {
                 </div>
                 ${pyContent}
                 <div style="margin-top:8px;">${viContent}</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:16px;">👆 Nhấn thẻ hoặc bấm <kbd style="padding:1px 5px;border:1px solid var(--border-strong);border-radius:4px;">Space</kbd> để lật xem ví dụ &amp; câu hội thoại</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:16px;">👆 Nhấn thẻ (<kbd style="padding:1px 5px;border:1px solid var(--border-strong);border-radius:4px;">Space</kbd>) để xem ví dụ • Bấm <b>1–4</b> bên dưới để lưu tiến độ nhớ FSRS</div>
               `
               : `
                 <div class="hanzi" style="font-size:36px;font-weight:900;margin-top:16px;">${esc(fmt(item.hz))} <span style="font-size:18px;color:var(--primary);font-family:var(--font-sans);">(${esc(item.py)})</span></div>
@@ -485,25 +518,28 @@ window.PracticeStudio = (function () {
 
         <!-- FSRS 4-Level Rating Bar (1 Quên • 2 Khó • 3 Nhớ • 4 Thuộc) -->
         <div class="fc-fsrs-bar">
-          <button onclick="PracticeStudio.rateCard('forgot')" class="fsrs-btn r-forgot">
+          <button onclick="PracticeStudio.rateCard('forgot')" class="fsrs-btn r-forgot" style="${curRating === "forgot" ? "border-color:var(--primary);background:var(--primary-soft);" : ""}">
             <span>1 • Quên</span><small>Ôn lại ngay</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('hard')" class="fsrs-btn r-hard">
+          <button onclick="PracticeStudio.rateCard('hard')" class="fsrs-btn r-hard" style="${curRating === "hard" ? "border-color:var(--amber);background:var(--amber-soft);" : ""}">
             <span>2 • Khó</span><small>~12 giờ</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('good')" class="fsrs-btn r-good">
-            <span>3 • Nhớ</span><small>1–3 ngày</small>
+          <button onclick="PracticeStudio.rateCard('good')" class="fsrs-btn r-good" style="${curRating === "good" ? "border-color:var(--ocean);background:var(--ocean-soft);" : ""}">
+            <span>3 • Nhớ</span><small>Lưu tiến độ ✓</small>
           </button>
-          <button onclick="PracticeStudio.rateCard('easy')" class="fsrs-btn r-easy">
-            <span>4 • Thuộc</span><small>4+ ngày</small>
+          <button onclick="PracticeStudio.rateCard('easy')" class="fsrs-btn r-easy" style="${curRating === "easy" ? "border-color:var(--jade);background:var(--jade-soft);" : ""}">
+            <span>4 • Thuộc</span><small>Đã thuộc lòng ✓</small>
           </button>
         </div>
 
         <!-- Navigation & Shortcuts -->
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;">
           <button onclick="PracticeStudio.stepCard(-1)" class="btn btn-outline">⬅ Thẻ trước</button>
-          <span style="font-size:12px;color:var(--text-muted);">Phím tắt: <b>Space</b> lật • <b>← →</b> chuyển • <b>Enter</b> nghe • <b>1-4</b> đánh giá FSRS</span>
-          <button onclick="PracticeStudio.stepCard(1)" class="btn btn-primary">Thẻ tiếp ➔</button>
+          <span style="font-size:12px;color:var(--text-muted);">Phím tắt: <b>Space</b> lật • <b>← →</b> xem • <b>1-4</b> lưu mức nhớ FSRS</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button onclick="PracticeStudio.stepCard(1)" class="btn btn-outline">Xem tiếp ➔</button>
+            <button onclick="PracticeStudio.rateCard('easy')" class="btn btn-jade">✅ Đã thuộc &amp; Tiếp ➔</button>
+          </div>
         </div>
       </div>
     `;
@@ -644,7 +680,8 @@ window.PracticeStudio = (function () {
                 <div style="display:flex;flex-direction:column;gap:14px;">
                   ${qs
                     .map((item, qIdx) => {
-                      const picked = st.dlgQuizAnswers[qIdx];
+                      const savedQuiz = (Store.getLessonSkillState().dlgQuizAnswers || {});
+                      const picked = savedQuiz[qIdx] !== undefined ? savedQuiz[qIdx] : st.dlgQuizAnswers[qIdx];
                       const answered = picked !== undefined;
                       return `
                       <div class="card-compact" style="background:var(--bg-subtle);">
@@ -667,7 +704,7 @@ window.PracticeStudio = (function () {
                         ${
                           answered
                             ? `<div style="margin-top:8px;font-size:13px;font-weight:700;color:${picked === item.correctIdx ? "var(--jade)" : "var(--primary-text)"};">
-                                ${picked === item.correctIdx ? "✅ Chính xác!" : "❌ Chưa đúng."} ${esc(item.explain)}
+                                ${picked === item.correctIdx ? "✅ Chính xác! Đã lưu kết quả." : "❌ Chưa đúng."} ${esc(item.explain)}
                               </div>`
                             : ""
                         }
@@ -764,9 +801,14 @@ window.PracticeStudio = (function () {
     const item = (Store.getActiveLesson().questions || [])[qIdx];
     if (!item) return;
     st.dlgQuizAnswers[qIdx] = oIdx;
+    Store.recordLessonSkill("dlgQuiz", { [qIdx]: oIdx });
     const ok = oIdx === item.correctIdx;
     Voice.playEffect(ok ? "win" : "wrong");
+    if (ok) {
+      Store.creditWordsInSentence(`${item.qZh || ""} ${(item.options && item.options[item.correctIdx]) || ""}`);
+    }
     Store.recordActivity(1, ok ? 4 : 1);
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     render();
   }
 
@@ -872,8 +914,9 @@ window.PracticeStudio = (function () {
     if (val === item.hz) {
       Voice.playEffect("win");
       Voice.speak(item.hz);
-      Store.rateWordFSRS(item.id, "good");
-      st.writeTypedFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;">✅ Chính xác tuyệt đối: <span class="hanzi">${esc(fmt(item.hz))}</span> (${esc(item.py)})!</div>`;
+      Store.promoteWordFromPractice(item.id, "good");
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+      st.writeTypedFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);color:var(--jade);font-weight:800;">✅ Chính xác tuyệt đối: <span class="hanzi">${esc(fmt(item.hz))}</span> (${esc(item.py)}) — đã lưu tiến độ nhớ!</div>`;
       render();
       setTimeout(() => {
         if (st.tab === "writing" && st.writeMode === "type") stepWrite(1);
@@ -881,6 +924,7 @@ window.PracticeStudio = (function () {
     } else {
       Voice.playEffect("wrong");
       Store.rateWordFSRS(item.id, "hard");
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       st.writeTypedFeedback = `<div class="card-compact" style="background:var(--primary-soft);border-color:var(--primary);color:var(--primary-text);font-weight:800;">❌ Bạn gõ 「${esc(val)}」 — Đáp án đúng là: <span class="hanzi" style="font-size:18px;">${esc(fmt(item.hz))}</span></div>`;
       render();
     }
@@ -1005,9 +1049,21 @@ window.PracticeStudio = (function () {
     }
     Voice.playEffect("win");
     Voice.speak(ch);
-    Store.recordActivity(1, 3);
+    if (item && item.id) {
+      Store.promoteWordFromPractice(item.id, "good");
+    } else {
+      Store.recordActivity(1, 3);
+    }
+    const book = Store.getActiveBook();
+    const lesson = Store.getActiveLesson();
+    const prog = Store.getLessonProgress(book.id, lesson.num);
+    const progBadge = el("practice-prog-badge");
+    if (progBadge) {
+      progBadge.textContent = `Tiến độ bài ${lesson.num}: ${prog.pct}% (${prog.mastered}/${prog.total} thuộc${prog.studied > prog.mastered ? ` • ${prog.studied} đã ôn` : ""})`;
+    }
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     const score = Math.min(99, 80 + Math.min(18, st.writeStrokeCount * 3));
-    if (fb) fb.innerHTML = `<span style="color:var(--jade);">✅ Xuất sắc! Chữ 『${esc(ch)}』 (${st.writeStrokeCount} nét) đạt độ cân đối ${score}% trên ô Mễ Tự Cách!</span>`;
+    if (fb) fb.innerHTML = `<span style="color:var(--jade);">✅ Xuất sắc! Chữ 『${esc(ch)}』 (${st.writeStrokeCount} nét) đạt độ cân đối ${score}% — đã lưu tiến độ nhớ từ vựng!</span>`;
   }
 
   // ==========================================================================
@@ -1156,10 +1212,13 @@ window.PracticeStudio = (function () {
     if (cleanBuilt && cleanBuilt === cleanTarget) {
       Voice.playEffect("win");
       Voice.speak(line.zh);
+      Store.creditWordsInSentence(line.zh);
+      Store.recordLessonSkill("dictation");
       Store.recordActivity(1, 5);
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       st.dictFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <strong style="color:var(--jade);">✅ Chính xác 100%!</strong>
+          <strong style="color:var(--jade);">✅ Chính xác 100% — Đã lưu tiến độ từ vựng trong câu!</strong>
           <div class="hanzi" style="font-size:18px;font-weight:800;margin-top:2px;">${esc(fmt(line.zh))}</div>
           <div style="font-size:13px;color:var(--text-secondary);">${esc(line.py)} — "${esc(line.vi)}"</div>
         </div>
@@ -1510,7 +1569,9 @@ window.PracticeStudio = (function () {
   }
 
   function evaluateSpeech(override) {
-    const item = getSpeakList(Store.getActiveLesson())[st.speakIdx];
+    const lesson = Store.getActiveLesson();
+    const list = getSpeakList(lesson);
+    const item = list[st.speakIdx];
     if (!item) return;
     const raw = override !== undefined ? override : el("spk-input")?.value || st.speakLiveText;
     const res = Speech.gradeSpeech(item.zh, raw, {});
@@ -1518,7 +1579,17 @@ window.PracticeStudio = (function () {
     st.speakLastEval = res;
     st.speakStatus = `✅ Đã chấm xong: ${res.totalScore}%`;
     Store.state.stats.speakScores.push(res.totalScore);
+    if (res.totalScore >= 75) {
+      if (st.speakMode === "word") {
+        const w = Store.getActiveLessonWords()[st.speakIdx];
+        if (w && w.id) Store.promoteWordFromPractice(w.id, res.totalScore >= 90 ? "easy" : "good");
+      } else if (st.speakMode === "dialogue") {
+        Store.creditWordsInSentence(item.zh);
+      }
+      Store.recordLessonSkill("speak");
+    }
     Store.recordActivity(1, res.totalScore >= 80 ? 5 : 2);
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     Voice.playEffect(res.totalScore >= 80 ? "win" : "wrong");
     render();
   }
@@ -1606,13 +1677,15 @@ window.PracticeStudio = (function () {
     const totalPairs = Math.floor(st.matchCards.length / 2);
     const donePairs = Math.floor(st.matchMatched.size / 2);
     const allDone = st.matchCards.length > 0 && st.matchMatched.size === st.matchCards.length;
-    const best = st.matchBestTimes[st.matchPairCount];
+    const best =
+      (Store.state.matchBestTimes && Store.state.matchBestTimes[String(st.matchPairCount)]) ||
+      st.matchBestTimes[st.matchPairCount];
 
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
         <div>
           <strong style="font-size:15.5px;">Ghép cặp thuần Hán tự Phồn thể ⟷ Pinyin</strong>
-          <div style="font-size:13px;color:var(--text-secondary);">Bỏ hoàn toàn dịch nghĩa tiếng Việt và số bài để rèn phản xạ mặt chữ ⟷ âm đọc.</div>
+          <div style="font-size:13px;color:var(--text-secondary);">Bỏ hoàn toàn dịch nghĩa tiếng Việt và số bài • Mỗi cặp ghép đúng tự động lưu tiến độ nhớ từ vựng.</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <div class="segmented">
@@ -1639,7 +1712,7 @@ window.PracticeStudio = (function () {
       ${
         allDone
           ? `<div class="card-compact" style="text-align:center;padding:24px;background:var(--jade-soft);border-color:var(--jade-border);">
-              <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự ⟷ Pinyin xuất sắc!</div>
+              <div style="font-size:20px;font-weight:900;color:var(--jade);margin-bottom:6px;">🎉 Hoàn thành ${totalPairs} cặp Hán tự ⟷ Pinyin — Đã lưu tiến độ từ vựng!</div>
               <div style="font-size:14px;color:var(--text-secondary);margin-bottom:14px;">
                 ⏱️ Thời gian: <b>${formatMMSS(st.matchSeconds)}</b> • 🔥 Max Combo: <b>x${st.matchMaxCombo}</b> • 🎯 Độ chính xác: <b>${st.matchMoves ? Math.round((totalPairs / st.matchMoves) * 100) : 100}%</b>
               </div>
@@ -1693,15 +1766,18 @@ window.PracticeStudio = (function () {
       Voice.speak(card.hz);
       st.matchMatched.add(fIdx);
       st.matchMatched.add(idx);
-      Store.recordActivity(1, 3);
+      // Save word FSRS mastery automatically when pair is matched!
+      Store.promoteWordFromPractice(card.id, "good");
       if (st.matchMatched.size === st.matchCards.length) {
         if (st.matchTimer) clearInterval(st.matchTimer);
         const totalPairs = Math.floor(st.matchCards.length / 2);
         if (!st.matchBestTimes[totalPairs] || st.matchSeconds < st.matchBestTimes[totalPairs]) {
           st.matchBestTimes[totalPairs] = st.matchSeconds;
         }
+        Store.recordLessonSkill("matchWin", { pairs: totalPairs, seconds: st.matchSeconds });
         Voice.playEffect("complete");
       }
+      if (window.App && window.App.syncTopBar) window.App.syncTopBar();
       render();
     } else {
       st.matchCombo = 0;
@@ -1807,7 +1883,7 @@ window.PracticeStudio = (function () {
     if (ok) {
       st.toneRight++;
       st.toneCombo++;
-      if (q.wordId) Store.rateWordFSRS(q.wordId, "good");
+      if (q.wordId) Store.promoteWordFromPractice(q.wordId, "good");
       Voice.playEffect("win");
       Voice.speak(q.hz);
       st.toneFeedback = `<div class="card-compact" style="background:var(--jade-soft);border-color:var(--jade-border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1824,6 +1900,7 @@ window.PracticeStudio = (function () {
         <button onclick="PracticeStudio.nextToneAndRender()" class="btn btn-sm btn-outline">Câu tiếp ➔</button>
       </div>`;
     }
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     render();
   }
 
@@ -1862,6 +1939,7 @@ window.PracticeStudio = (function () {
     if (!item) return;
     const ok = st.quickOptions[idx] === item.vi;
     Store.rateWordFSRS(item.id, ok ? "easy" : "hard");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
     Voice.playEffect(ok ? "win" : "wrong");
     Voice.speak(item.hz);
     st.quickFeedback = ok
@@ -1903,6 +1981,8 @@ window.PracticeStudio = (function () {
     stopTimers,
     render,
     setVocabSearch,
+    toggleVocabMastered,
+    markLessonMastered,
     flipCard,
     stepCard,
     rateCard,

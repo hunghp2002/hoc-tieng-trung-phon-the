@@ -114,6 +114,9 @@
           <button id="top-streak-btn" onclick="App.go('memory')" class="pill-btn pill-amber" title="Chuỗi ngày học & Điểm XP">
             🔥 0 ngày • 0 XP
           </button>
+          <button id="top-backup-btn" onclick="App.openBackupModal()" class="pill-btn pill-jade" title="Trạng thái tự động lưu kép & Sao lưu / Khôi phục tiến độ">
+            💾 Đã lưu
+          </button>
           <button onclick="App.toggleTheme()" class="pill-btn" title="Đổi giao diện Sáng / Tối">🌗</button>
         </div>
       </header>
@@ -232,6 +235,22 @@
         <button onclick="App.closeModal('modal-voice')" class="btn btn-sm btn-subtle">Đóng ✕</button>
       </div>
       <div id="voice-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 5: BACKUP, RESTORE & CROSS-DEVICE SYNC CENTER
+       ====================================================================== -->
+  <div id="modal-backup" class="modal-backdrop hidden" onclick="if(event.target===this) App.closeModal('modal-backup')">
+    <div class="modal-card" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size:17px;font-weight:800;">💾 Sao lưu &amp; Đồng bộ Tiến độ Học tập</h3>
+          <div style="font-size:13px;color:var(--text-secondary);">Tự động lưu kép trên trình duyệt • Xuất tệp hoặc mã đồng bộ sang điện thoại / máy khác.</div>
+        </div>
+        <button onclick="App.closeModal('modal-backup')" class="btn btn-sm btn-subtle">Đóng ✕</button>
+      </div>
+      <div id="backup-modal-body"></div>
     </div>
   </div>
 
