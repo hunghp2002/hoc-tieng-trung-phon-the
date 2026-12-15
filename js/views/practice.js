@@ -50,6 +50,13 @@ window.PracticeStudio = (function () {
     dlgPlayingIdx: -1,
     dlgQuizAnswers: {},
 
+    // Lesson Grammar Studio state
+    grMode: "list", // "list" | "flashcard" | "cloze"
+    grCardIdx: 0,
+    grCardFlipped: false,
+    grClozeIdx: 0,
+    grClozePicked: null,
+
     // Writing state
     writeMode: "type", // "type" (Gõ trí nhớ) | "canvas" (米字格)
     writeIdx: 0,
@@ -225,9 +232,10 @@ window.PracticeStudio = (function () {
     const prog = Store.getLessonProgress(book.id, lesson.num);
 
     const tabs = [
-      ["vocab", "📝 Từ vựng"],
+      ["vocab", `📝 Từ vựng (${(lesson.vocab || []).length})`],
       ["flashcard", "🗂️ Flashcard FSRS"],
       ["dialogue", "💬 Hội thoại ngữ cảnh"],
+      ["grammar", `📐 Ngữ pháp (${(lesson.grammar || []).length})`],
       ["writing", "✍️ Luyện viết"],
       ["dictation", "🎧 Chép chính tả"],
       ["speak", "🎙️ Luyện nói & Shadowing"],
@@ -238,6 +246,7 @@ window.PracticeStudio = (function () {
     if (st.tab === "vocab") bodyHtml = buildVocabHTML(lesson);
     else if (st.tab === "flashcard") bodyHtml = buildFlashcardHTML(lesson);
     else if (st.tab === "dialogue") bodyHtml = buildDialogueHTML(lesson);
+    else if (st.tab === "grammar") bodyHtml = buildLessonGrammarHTML(lesson);
     else if (st.tab === "writing") bodyHtml = buildWritingHTML();
     else if (st.tab === "dictation") bodyHtml = buildDictationHTML(lesson);
     else if (st.tab === "speak") bodyHtml = buildSpeakHTML(lesson);
@@ -309,11 +318,14 @@ window.PracticeStudio = (function () {
         )
       : words;
 
+    const showZy = Store.state.showZhuyin !== false;
+
     return `
       <div class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
           <input type="text" class="input-field" style="max-width:320px;" value="${esc(st.vocabSearch)}" placeholder="🔍 Lọc từ trong Bài ${lesson.num}..." oninput="PracticeStudio.setVocabSearch(this.value)" />
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button onclick="PracticeStudio.toggleVocabZhuyin()" class="btn btn-sm ${showZy ? "btn-outline" : "btn-subtle"}" title="Bật / Tắt hiển thị Chú âm Đài Loan ㄅㄆㄇㄈ">ㄅㄆㄇㄈ: ${showZy ? "Bật" : "Tắt"}</button>
             <button onclick="PracticeStudio.setTab('flashcard')" class="btn btn-sm btn-primary">🗂️ Học Flashcard bài này</button>
             <button onclick="PracticeStudio.setTab('quiz')" class="btn btn-sm btn-outline">🀄 Ghép thẻ Hán tự ⟷ Pinyin</button>
             <button onclick="PracticeStudio.markLessonMastered()" class="btn btn-sm btn-subtle" title="Đánh dấu đã thuộc toàn bộ từ trong bài này">✓ Thuộc cả bài</button>
@@ -335,12 +347,14 @@ window.PracticeStudio = (function () {
                   ? `<span class="tag tag-amber">Cần ôn</span>`
                   : `<span class="tag">Mới</span>`;
               const saved = Store.isWordSavedAnywhere(w.id);
+              const zy = w.zy || (DB.pinyinToZhuyin ? DB.pinyinToZhuyin(w.py) : "");
               return `
               <div class="card-compact" style="display:flex;flex-direction:column;gap:6px;${isEasy || isGood ? "border-color:var(--jade-border);" : ""}">
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                   <div>
                     <span class="hanzi" style="font-size:24px;font-weight:900;cursor:pointer;" onclick="VoiceService.speak('${escJs(w.hz)}')" title="Bấm để nghe">${esc(fmt(w.hz))}</span>
                     <span style="font-size:14px;font-weight:700;color:var(--primary);margin-left:6px;">${esc(w.py)}</span>
+                    ${showZy && zy ? `<span class="hanzi" style="font-size:12.5px;font-weight:700;color:var(--ocean);margin-left:6px;">${esc(zy)}</span>` : ""}
                   </div>
                   <div style="display:flex;gap:5px;align-items:center;">
                     <span class="tag">${esc(w.tocfl)}</span>
@@ -355,7 +369,8 @@ window.PracticeStudio = (function () {
                 ${
                   w.exZh
                     ? `<div style="font-size:12.5px;padding:7px 10px;border-radius:8px;background:var(--bg-subtle);">
-                        <div class="hanzi" style="font-weight:700;">${esc(fmt(w.exZh))}</div>
+                        <div class="hanzi" style="font-weight:700;cursor:pointer;" onclick="VoiceService.speak('${escJs(w.exZh)}')" title="Bấm nghe câu ví dụ">🔊 ${esc(fmt(w.exZh))}</div>
+                        ${w.exPy ? `<div style="color:var(--primary);font-size:12px;font-weight:600;margin-top:1px;">${esc(w.exPy)}</div>` : ""}
                         <div style="color:var(--text-secondary);">${esc(w.exVi)}</div>
                       </div>`
                     : ""
@@ -376,6 +391,12 @@ window.PracticeStudio = (function () {
 
   function setVocabSearch(val) {
     st.vocabSearch = val || "";
+    render();
+  }
+
+  function toggleVocabZhuyin() {
+    if (Store.toggleShowZhuyin) Store.toggleShowZhuyin();
+    Voice.playEffect("pop");
     render();
   }
 
@@ -408,6 +429,8 @@ window.PracticeStudio = (function () {
     const saved = Store.isWordSavedAnywhere(item.id);
     const curFsrs = Store.state.wordFSRS[item.id];
     const curRating = curFsrs ? curFsrs.rating : "";
+    const showZy = Store.state.showZhuyin !== false;
+    const itemZy = item.zy || (DB.pinyinToZhuyin ? DB.pinyinToZhuyin(item.py) : "");
 
     const curStatusBadge =
       curRating === "easy"
@@ -425,8 +448,8 @@ window.PracticeStudio = (function () {
 
     const pyContent =
       st.fcMaskPy && !st.fcRevealPyOnce
-        ? `<div onclick="event.stopPropagation(); PracticeStudio.revealMask('py')" class="masked-reveal-box">🔒 Đang che Pinyin • Bấm để xem &amp; nghe</div>`
-        : `<div style="font-size:20px;font-weight:800;color:var(--primary);">${esc(item.py)}</div>`;
+        ? `<div onclick="event.stopPropagation(); PracticeStudio.revealMask('py')" class="masked-reveal-box">🔒 Đang che Pinyin${showZy ? " &amp; ㄅㄆㄇㄈ" : ""} • Bấm để xem &amp; nghe</div>`
+        : `<div style="font-size:20px;font-weight:800;color:var(--primary);">${esc(item.py)}${showZy && itemZy ? ` <span class="hanzi" style="font-size:16px;color:var(--ocean);margin-left:8px;">${esc(itemZy)}</span>` : ""}</div>`;
 
     const viContent =
       st.fcMaskVi && !st.fcRevealViOnce
@@ -816,6 +839,231 @@ window.PracticeStudio = (function () {
     st.speakMode = "dialogue";
     st.speakIdx = idx;
     setTab("speak");
+  }
+
+  // ==========================================================================
+  // TAB 3.5: LESSON GRAMMAR STUDIO (LIST + 3D FLASHCARD + CLOZE QUIZ)
+  // ==========================================================================
+  function extractGrammarKeyword(gr) {
+    const m = String(gr.title || "").match(/[\u4e00-\u9fff]{1,4}/);
+    return m ? m[0] : "";
+  }
+
+  function buildLessonGrammarHTML(lesson) {
+    const grs = lesson.grammar || [];
+    if (!grs.length) {
+      return `<div class="card">Bài học này chưa có mục ngữ pháp riêng. Bạn có thể mở <button onclick="App.go('grammar')" class="tag tag-primary">📐 Kho ngữ pháp tổng hợp</button> để tra cứu!</div>`;
+    }
+    if (st.grCardIdx >= grs.length) st.grCardIdx = 0;
+
+    let innerHtml = "";
+    if (st.grMode === "list") {
+      innerHtml = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          ${grs
+            .map((gr, idx) => {
+              const saved = Store.state.savedGrammarIds.includes(gr.id);
+              const mastered = (Store.state.masteredGrammarIds || []).includes(gr.id);
+              return `
+              <div class="card-compact" style="${mastered ? "border-color:var(--jade-border);" : ""}">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+                  <div>
+                    <span class="tag tag-ocean">${esc(gr.tocfl || "Band A")}</span>
+                    <span class="tag">Điểm #${idx + 1}</span>
+                    <strong class="hanzi" style="font-size:16.5px;margin-left:6px;">${esc(fmt(gr.title))}</strong>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button onclick="PracticeStudio.toggleLessonGramMastered('${escJs(gr.id)}')" class="tag ${mastered ? "tag-jade" : ""}">${mastered ? "✅ Đã thuộc" : "✓ Đánh dấu thuộc"}</button>
+                    <button onclick="PracticeStudio.toggleLessonGramSaved('${escJs(gr.id)}')" class="tag ${saved ? "tag-amber" : ""}">${saved ? "⭐ Đã lưu" : "☆ Lưu ngữ pháp"}</button>
+                  </div>
+                </div>
+                <div style="padding:8px 12px;border-radius:8px;background:var(--ocean-soft);border:1px solid var(--ocean-border);font-weight:800;color:var(--ocean);margin-bottom:8px;">
+                  📐 Công thức: <span class="hanzi">${esc(fmt(gr.formula))}</span>
+                </div>
+                <div style="font-size:13.5px;color:var(--text-secondary);margin-bottom:8px;">💡 ${esc(gr.note)}</div>
+                <div style="display:flex;flex-direction:column;gap:6px;">
+                  ${(gr.examples || [])
+                    .map(
+                      (ex) => `
+                    <div style="padding:8px 10px;border-radius:8px;background:var(--bg-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <div>
+                        <div class="hanzi" style="font-size:15.5px;font-weight:800;">${esc(fmt(ex.zh))}</div>
+                        <div style="font-size:12.5px;color:var(--primary);font-weight:600;">${esc(ex.py)}</div>
+                        <div style="font-size:12.5px;color:var(--text-secondary);">${esc(ex.vi)}</div>
+                      </div>
+                      <button onclick="VoiceService.speak('${escJs(ex.zh)}')" class="btn btn-sm btn-outline">🔊 Nghe</button>
+                    </div>`
+                    )
+                    .join("")}
+                </div>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+    } else if (st.grMode === "flashcard") {
+      const gr = grs[st.grCardIdx];
+      const ex = (gr.examples && gr.examples[0]) || { zh: "", py: "", vi: "" };
+      const mastered = (Store.state.masteredGrammarIds || []).includes(gr.id);
+      innerHtml = `
+        <div class="fc-stage">
+          <div class="fc-card" onclick="PracticeStudio.flipLessonGramCard()">
+            <div style="position:absolute;top:14px;left:16px;display:flex;gap:6px;">
+              <span class="tag tag-ocean">${esc(gr.tocfl || "Band A")}</span>
+              <span class="tag">${st.grCardIdx + 1}/${grs.length}</span>
+            </div>
+            ${
+              !st.grCardFlipped
+                ? `
+                  <div class="hanzi" style="font-size:26px;font-weight:900;color:var(--primary);margin-bottom:10px;">${esc(fmt(gr.title))}</div>
+                  <div style="font-size:15px;color:var(--text-secondary);max-width:520px;">${esc(gr.note)}</div>
+                  ${ex.vi ? `<div class="card-compact" style="margin-top:14px;background:var(--bg-subtle);">🇻🇳 Dịch sang tiếng Trung bằng cấu trúc này:<br /><b>"${esc(ex.vi)}"</b></div>` : ""}
+                  <div style="font-size:12px;color:var(--text-muted);margin-top:16px;">👆 Bấm vào thẻ để lật xem Công thức chuẩn &amp; Câu mẫu</div>
+                `
+                : `
+                  <div style="padding:10px 14px;border-radius:10px;background:var(--ocean-soft);border:1px solid var(--ocean-border);font-size:17px;font-weight:900;color:var(--ocean);margin-bottom:12px;">
+                    📐 <span class="hanzi">${esc(fmt(gr.formula))}</span>
+                  </div>
+                  ${
+                    ex.zh
+                      ? `<div class="card-compact" style="background:var(--bg-subtle);width:100%;">
+                          <div class="hanzi" style="font-size:21px;font-weight:900;">${esc(fmt(ex.zh))}</div>
+                          <div style="font-size:13.5px;color:var(--primary);font-weight:700;margin:3px 0;">${esc(ex.py)}</div>
+                          <div style="font-size:13.5px;color:var(--text-secondary);">${esc(ex.vi)}</div>
+                          <button onclick="event.stopPropagation(); VoiceService.speak('${escJs(ex.zh)}')" class="btn btn-sm btn-primary" style="margin-top:8px;">🔊 Nghe câu mẫu</button>
+                        </div>`
+                      : ""
+                  }
+                `
+            }
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px;">
+            <button onclick="PracticeStudio.stepLessonGramCard(-1)" class="btn btn-outline">⬅ Cấu trúc trước</button>
+            <button onclick="PracticeStudio.toggleLessonGramMastered('${escJs(gr.id)}')" class="btn ${mastered ? "btn-jade" : "btn-outline"}">${mastered ? "✅ Đã thuộc cấu trúc này" : "✓ Đánh dấu thuộc"}</button>
+            <button onclick="PracticeStudio.stepLessonGramCard(1)" class="btn btn-primary">Cấu trúc tiếp ➔</button>
+          </div>
+        </div>`;
+    } else {
+      // Cloze fill-in-the-blank quiz across active lesson + book grammar
+      const pool = DB.ALL_GRAMMAR.filter((g) => g.examples && g.examples.length);
+      const curGr = grs[st.grClozeIdx % grs.length];
+      const ex = (curGr.examples && curGr.examples[0]) || { zh: "", py: "", vi: "" };
+      const kw = extractGrammarKeyword(curGr);
+      const blankedZh = kw && ex.zh.includes(kw) ? fmt(ex.zh).replace(fmt(kw), "（＿＿＿）") : fmt(ex.zh);
+      const distractors = pool
+        .map((g) => (kw ? extractGrammarKeyword(g) : g.title))
+        .filter((x) => x && x !== (kw || curGr.title))
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .slice(0, 3);
+      const answerVal = kw || curGr.title;
+      const opts = [answerVal, ...distractors];
+      // Deterministic rotation by grClozeIdx so options don't jump on re-render
+      const rot = st.grClozeIdx % Math.max(1, opts.length);
+      const orderedOpts = [...opts.slice(rot), ...opts.slice(0, rot)];
+      const ansIdx = orderedOpts.indexOf(answerVal);
+
+      innerHtml = `
+        <div class="card-compact" style="background:var(--bg-subtle);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <span class="tag tag-ocean">🧩 Câu Cloze ${(st.grClozeIdx % grs.length) + 1}/${grs.length}</span>
+            <span style="font-size:12.5px;color:var(--text-secondary);">Chọn cấu trúc phù hợp với ngữ cảnh</span>
+          </div>
+          <div class="card-compact" style="background:var(--surface);margin-bottom:12px;">
+            <div class="hanzi" style="font-size:21px;font-weight:900;margin-bottom:4px;">${esc(blankedZh)}</div>
+            <div style="font-size:14px;color:var(--text-secondary);">🇻🇳 Nghĩa: "${esc(ex.vi)}"</div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
+            ${orderedOpts
+              .map((opt, idx) => {
+                const picked = st.grClozePicked !== null;
+                let bg = "var(--surface)";
+                if (picked && idx === ansIdx) bg = "var(--jade-soft)";
+                else if (picked && st.grClozePicked === idx && idx !== ansIdx) bg = "var(--primary-soft)";
+                return `<button onclick="PracticeStudio.answerLessonGramCloze(${idx}, ${ansIdx}, '${escJs(curGr.id)}', '${escJs(ex.zh)}')" class="card-compact hanzi" style="font-weight:800;font-size:15px;background:${bg};">${esc(fmt(opt))}</button>`;
+              })
+              .join("")}
+          </div>
+          ${
+            st.grClozePicked !== null
+              ? `<div class="card-compact" style="margin-top:12px;background:var(--surface);">
+                  <div style="font-weight:800;color:${st.grClozePicked === ansIdx ? "var(--jade)" : "var(--primary)"};">
+                    ${st.grClozePicked === ansIdx ? "✅ Chính xác! Đã lưu tiến độ nắm vững ngữ pháp." : "❌ Chưa đúng!"} Đáp án: <span class="hanzi">${esc(fmt(curGr.title))}</span>
+                  </div>
+                  <div style="font-size:13px;color:var(--text-secondary);margin-top:4px;">📐 ${esc(fmt(curGr.formula))} — ${esc(curGr.note)}</div>
+                  <button onclick="PracticeStudio.nextLessonGramCloze()" class="btn btn-sm btn-primary" style="margin-top:8px;">Câu tiếp theo ➔</button>
+                </div>`
+              : ""
+          }
+        </div>`;
+    }
+
+    return `
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <strong style="font-size:16px;">📐 Ngữ pháp Bài ${lesson.num} (${grs.length} cấu trúc trọng tâm)</strong>
+            <div style="font-size:12.5px;color:var(--text-secondary);">Học công thức trực quan, lật Flashcard 3D hoặc làm bài điền khuyết Cloze chuẩn TOCFL.</div>
+          </div>
+          <div class="segmented">
+            <button onclick="PracticeStudio.setLessonGramMode('list')" class="seg-btn ${st.grMode === "list" ? "active" : ""}">📋 Danh sách (${grs.length})</button>
+            <button onclick="PracticeStudio.setLessonGramMode('flashcard')" class="seg-btn ${st.grMode === "flashcard" ? "active" : ""}">🗂️ Flashcard 3D</button>
+            <button onclick="PracticeStudio.setLessonGramMode('cloze')" class="seg-btn ${st.grMode === "cloze" ? "active" : ""}">🧩 Luyện Cloze</button>
+          </div>
+        </div>
+        ${innerHtml}
+      </div>
+    `;
+  }
+
+  function setLessonGramMode(m) {
+    st.grMode = m;
+    st.grCardFlipped = false;
+    st.grClozePicked = null;
+    render();
+  }
+  function flipLessonGramCard() {
+    Voice.playEffect("pop");
+    st.grCardFlipped = !st.grCardFlipped;
+    render();
+  }
+  function stepLessonGramCard(delta) {
+    const grs = Store.getActiveLesson().grammar || [];
+    if (!grs.length) return;
+    st.grCardIdx = (st.grCardIdx + delta + grs.length) % grs.length;
+    st.grCardFlipped = false;
+    render();
+  }
+  function toggleLessonGramMastered(grId) {
+    if (Store.toggleMasteredGrammar) Store.toggleMasteredGrammar(grId);
+    Voice.playEffect("win");
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+  function toggleLessonGramSaved(grId) {
+    Store.toggleSavedGrammar(grId);
+    Voice.playEffect("pop");
+    render();
+  }
+  function answerLessonGramCloze(pickedIdx, ansIdx, grId, exZh) {
+    if (st.grClozePicked !== null) return;
+    st.grClozePicked = pickedIdx;
+    const ok = pickedIdx === ansIdx;
+    if (ok) {
+      if (Store.toggleMasteredGrammar && !(Store.state.masteredGrammarIds || []).includes(grId)) {
+        Store.toggleMasteredGrammar(grId);
+      } else {
+        Store.recordActivity(1, 4);
+      }
+      if (exZh) Store.creditWordsInSentence(exZh);
+    }
+    Voice.playEffect(ok ? "win" : "wrong");
+    if (exZh) Voice.speak(exZh);
+    if (window.App && window.App.syncTopBar) window.App.syncTopBar();
+    render();
+  }
+  function nextLessonGramCloze() {
+    st.grClozeIdx++;
+    st.grClozePicked = null;
+    render();
   }
 
   // ==========================================================================
@@ -1981,6 +2229,7 @@ window.PracticeStudio = (function () {
     stopTimers,
     render,
     setVocabSearch,
+    toggleVocabZhuyin,
     toggleVocabMastered,
     markLessonMastered,
     flipCard,
@@ -1997,6 +2246,13 @@ window.PracticeStudio = (function () {
     toggleDlgDisplay,
     answerDlgQuiz,
     practiceDlgLineInSpeak,
+    setLessonGramMode,
+    flipLessonGramCard,
+    stepLessonGramCard,
+    toggleLessonGramMastered,
+    toggleLessonGramSaved,
+    answerLessonGramCloze,
+    nextLessonGramCloze,
     setWriteMode,
     stepWrite,
     checkTypedWrite,

@@ -61,6 +61,8 @@ window.AppStore = (function () {
     customFemaleVoiceURI: "",
     customMaleVoiceURI: "",
     darkMode: false,
+    showZhuyin: true,
+    learnerName: "Bạn (Học viên)",
 
     // FSRS per-word memory map: id -> { rating: 'forgot'|'hard'|'good'|'easy', reps, intervalDays, nextDue, wrongCount, lastReviewed }
     wordFSRS: {},
@@ -69,10 +71,19 @@ window.AppStore = (function () {
       { id: "nb_default", name: "Từ hay quên cần ôn kỹ", wordIds: [] }
     ],
     savedGrammarIds: [],
+    masteredGrammarIds: [],
     masteredRadicals: [],
     completedLessons: {}, // "dd1_1": true
     lessonSkills: {}, // "dd1_1": { dlgQuizAnswers: {}, dictationDone: 0, speakDone: 0, matchWins: 0 }
     matchBestTimes: {}, // "6": seconds, "8": seconds, "10": seconds
+
+    // New zh.taiwandiary.vn feature persistence
+    customVideos: [], // [{ id, title, youtubeId, category, tocfl, lines }]
+    communityUserPosts: [],
+    communityComments: {}, // postId -> [{ author, text, time }]
+    likedPostIds: [],
+    completedChallenges: {}, // chalId -> { zh, score, date }
+    searchHistory: [],
 
     // Gamification & Activity
     xp: 0,
@@ -106,13 +117,22 @@ window.AppStore = (function () {
       customFemaleVoiceURI: state.customFemaleVoiceURI,
       customMaleVoiceURI: state.customMaleVoiceURI,
       darkMode: state.darkMode,
+      showZhuyin: state.showZhuyin,
+      learnerName: state.learnerName,
       wordFSRS: state.wordFSRS,
       notebooks: state.notebooks,
       savedGrammarIds: state.savedGrammarIds,
+      masteredGrammarIds: state.masteredGrammarIds,
       masteredRadicals: state.masteredRadicals,
       completedLessons: state.completedLessons,
       lessonSkills: state.lessonSkills,
       matchBestTimes: state.matchBestTimes,
+      customVideos: state.customVideos,
+      communityUserPosts: state.communityUserPosts,
+      communityComments: state.communityComments,
+      likedPostIds: state.likedPostIds,
+      completedChallenges: state.completedChallenges,
+      searchHistory: state.searchHistory,
       xp: state.xp,
       streakDays: state.streakDays,
       bestStreak: state.bestStreak,
@@ -128,7 +148,8 @@ window.AppStore = (function () {
     const xp = Number(obj.xp) || 0;
     const exams = Array.isArray(obj.examHistory) ? obj.examHistory.length : 0;
     const rads = Array.isArray(obj.masteredRadicals) ? obj.masteredRadicals.length : 0;
-    return words * 100 + xp + exams * 50 + rads * 20;
+    const vids = Array.isArray(obj.customVideos) ? obj.customVideos.length : 0;
+    return words * 100 + xp + exams * 50 + rads * 20 + vids * 30;
   }
 
   function applyParsedState(p) {
@@ -141,13 +162,22 @@ window.AppStore = (function () {
     if (typeof p.customFemaleVoiceURI === "string") state.customFemaleVoiceURI = p.customFemaleVoiceURI;
     if (typeof p.customMaleVoiceURI === "string") state.customMaleVoiceURI = p.customMaleVoiceURI;
     if (typeof p.darkMode === "boolean") state.darkMode = p.darkMode;
+    if (typeof p.showZhuyin === "boolean") state.showZhuyin = p.showZhuyin;
+    if (typeof p.learnerName === "string" && p.learnerName.trim()) state.learnerName = p.learnerName.trim();
     if (p.wordFSRS && typeof p.wordFSRS === "object") state.wordFSRS = p.wordFSRS;
     if (Array.isArray(p.notebooks) && p.notebooks.length) state.notebooks = p.notebooks;
     if (Array.isArray(p.savedGrammarIds)) state.savedGrammarIds = p.savedGrammarIds;
+    if (Array.isArray(p.masteredGrammarIds)) state.masteredGrammarIds = p.masteredGrammarIds;
     if (Array.isArray(p.masteredRadicals)) state.masteredRadicals = p.masteredRadicals;
     if (p.completedLessons && typeof p.completedLessons === "object") state.completedLessons = p.completedLessons;
     if (p.lessonSkills && typeof p.lessonSkills === "object") state.lessonSkills = p.lessonSkills;
     if (p.matchBestTimes && typeof p.matchBestTimes === "object") state.matchBestTimes = p.matchBestTimes;
+    if (Array.isArray(p.customVideos)) state.customVideos = p.customVideos;
+    if (Array.isArray(p.communityUserPosts)) state.communityUserPosts = p.communityUserPosts;
+    if (p.communityComments && typeof p.communityComments === "object") state.communityComments = p.communityComments;
+    if (Array.isArray(p.likedPostIds)) state.likedPostIds = p.likedPostIds;
+    if (p.completedChallenges && typeof p.completedChallenges === "object") state.completedChallenges = p.completedChallenges;
+    if (Array.isArray(p.searchHistory)) state.searchHistory = p.searchHistory.slice(0, 12);
     if (typeof p.xp === "number") state.xp = p.xp;
     if (typeof p.streakDays === "number") state.streakDays = p.streakDays;
     if (typeof p.bestStreak === "number") state.bestStreak = p.bestStreak;
@@ -200,10 +230,36 @@ window.AppStore = (function () {
         if (!state.savedGrammarIds.includes(id)) state.savedGrammarIds.push(id);
       });
     }
+    if (Array.isArray(p.masteredGrammarIds)) {
+      p.masteredGrammarIds.forEach((id) => {
+        if (!state.masteredGrammarIds.includes(id)) state.masteredGrammarIds.push(id);
+      });
+    }
     if (Array.isArray(p.masteredRadicals)) {
       p.masteredRadicals.forEach((id) => {
         if (!state.masteredRadicals.includes(id)) state.masteredRadicals.push(id);
       });
+    }
+    if (Array.isArray(p.customVideos)) {
+      const seenVids = new Set(state.customVideos.map((v) => v.id));
+      p.customVideos.forEach((v) => {
+        if (v && v.id && !seenVids.has(v.id)) {
+          seenVids.add(v.id);
+          state.customVideos.push(v);
+        }
+      });
+    }
+    if (Array.isArray(p.communityUserPosts)) {
+      const seenPosts = new Set(state.communityUserPosts.map((x) => x.id));
+      p.communityUserPosts.forEach((x) => {
+        if (x && x.id && !seenPosts.has(x.id)) {
+          seenPosts.add(x.id);
+          state.communityUserPosts.push(x);
+        }
+      });
+    }
+    if (p.completedChallenges && typeof p.completedChallenges === "object") {
+      Object.assign(state.completedChallenges, p.completedChallenges);
     }
     if (p.completedLessons && typeof p.completedLessons === "object") {
       Object.assign(state.completedLessons, p.completedLessons);
@@ -813,6 +869,134 @@ window.AppStore = (function () {
     save();
   }
 
+  function toggleMasteredGrammar(grammarId) {
+    const idx = state.masteredGrammarIds.indexOf(grammarId);
+    if (idx >= 0) state.masteredGrammarIds.splice(idx, 1);
+    else {
+      state.masteredGrammarIds.push(grammarId);
+      recordActivity(1, 4);
+    }
+    save();
+  }
+
+  function saveTopicPackToNotebook(packName, wordIds) {
+    if (!packName || !Array.isArray(wordIds) || !wordIds.length) return null;
+    let nb = state.notebooks.find((n) => n.name === packName);
+    if (!nb) {
+      nb = { id: "nb_topic_" + Date.now(), name: packName, wordIds: [] };
+      state.notebooks.push(nb);
+    }
+    wordIds.forEach((wid) => {
+      if (!nb.wordIds.includes(wid)) nb.wordIds.push(wid);
+    });
+    recordActivity(2, 5);
+    save();
+    return nb;
+  }
+
+  function addSearchHistory(queryStr) {
+    const q = String(queryStr || "").trim();
+    if (!q || q.length > 32) return;
+    state.searchHistory = [q, ...state.searchHistory.filter((x) => x !== q)].slice(0, 12);
+    save(true);
+  }
+
+  function saveCustomVideo(vidObj) {
+    if (!vidObj || !vidObj.title || !Array.isArray(vidObj.lines) || !vidObj.lines.length) return null;
+    const entry = {
+      id: "vid_custom_" + Date.now(),
+      category: "Tự tạo từ YouTube",
+      tocfl: vidObj.tocfl || "Tùy chọn",
+      views: "Bài của bạn",
+      duration: `${vidObj.lines.length} câu`,
+      bannerTag: "Bài học tự tạo",
+      sceneEmoji: "🎬✨",
+      ...vidObj
+    };
+    state.customVideos.unshift(entry);
+    recordActivity(2, 10);
+    save();
+    return entry;
+  }
+
+  function deleteCustomVideo(vidId) {
+    state.customVideos = state.customVideos.filter((v) => v.id !== vidId);
+    save();
+  }
+
+  function addCommunityPost(postObj) {
+    if (!postObj || !postObj.title || !postObj.body) return null;
+    const lv = getLevelInfo();
+    const entry = {
+      id: "upost_" + Date.now(),
+      author: state.learnerName || "Bạn (Học viên)",
+      badge: `Lv${lv.lv} · ${lv.title}`,
+      category: postObj.category || "Học tiếng Trung",
+      time: "Vừa xong",
+      pinned: false,
+      title: postObj.title.trim(),
+      body: postObj.body.trim(),
+      likes: 1,
+      comments: []
+    };
+    state.communityUserPosts.unshift(entry);
+    recordActivity(1, 8);
+    save();
+    return entry;
+  }
+
+  function addCommunityComment(postId, text) {
+    const clean = String(text || "").trim();
+    if (!postId || !clean) return false;
+    if (!Array.isArray(state.communityComments[postId])) {
+      state.communityComments[postId] = [];
+    }
+    state.communityComments[postId].push({
+      author: state.learnerName || "Bạn (Học viên)",
+      text: clean
+    });
+    recordActivity(1, 3);
+    save();
+    return true;
+  }
+
+  function toggleLikePost(postId) {
+    const idx = state.likedPostIds.indexOf(postId);
+    if (idx >= 0) {
+      state.likedPostIds.splice(idx, 1);
+      save();
+      return false;
+    }
+    state.likedPostIds.push(postId);
+    save();
+    return true;
+  }
+
+  function saveChallengeResult(chalId, answerZh, score) {
+    if (!chalId) return;
+    const isFirst = !state.completedChallenges[chalId];
+    state.completedChallenges[chalId] = {
+      zh: answerZh,
+      score,
+      date: new Date().toLocaleDateString("vi-VN")
+    };
+    recordActivity(2, isFirst ? 15 : 4);
+    save();
+  }
+
+  function toggleShowZhuyin() {
+    state.showZhuyin = !state.showZhuyin;
+    save();
+    return state.showZhuyin;
+  }
+
+  function setLearnerName(name) {
+    const clean = String(name || "").trim();
+    if (!clean) return;
+    state.learnerName = clean.slice(0, 32);
+    save();
+  }
+
   function toggleMasteredRadical(radId) {
     const idx = state.masteredRadicals.indexOf(radId);
     if (idx >= 0) state.masteredRadicals.splice(idx, 1);
@@ -851,7 +1035,7 @@ window.AppStore = (function () {
   function getLevelInfo() {
     const xp = state.xp || 0;
     const lv = Math.floor(xp / 100) + 1;
-    const titles = ["Tân Sinh", "Học Viên", "Tinh Thông", "Học Bá", "Kiện Tướng", "Cao Thủ", "Chuyên Gia"];
+    const titles = ["Tân Sinh", "Chăm Học", "Cần Mẫn", "Tinh Tấn", "Tinh Thông", "Học Bá", "Kiện Tướng", "Cao Thủ", "Chuyên Gia"];
     const title = titles[Math.min(titles.length - 1, Math.floor((lv - 1) / 3))];
     return { lv, title, xp, nextLvXp: lv * 100, pct: xp % 100 };
   }
@@ -986,6 +1170,17 @@ window.AppStore = (function () {
     toggleWordInNotebook,
     isWordSavedAnywhere,
     toggleSavedGrammar,
+    toggleMasteredGrammar,
+    saveTopicPackToNotebook,
+    addSearchHistory,
+    saveCustomVideo,
+    deleteCustomVideo,
+    addCommunityPost,
+    addCommunityComment,
+    toggleLikePost,
+    saveChallengeResult,
+    toggleShowZhuyin,
+    setLearnerName,
     toggleMasteredRadical,
     saveExamResult,
     getWeeklyActivity,

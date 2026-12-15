@@ -21,16 +21,23 @@
         </div>
       </div>
 
-      <div class="nav-group-label">Tổng quan</div>
+      <div class="nav-group-label">Tổng quan &amp; AI</div>
       <button id="nav-home" onclick="App.go('home')" class="nav-item active">
         <span class="nav-item-left"><span>🏠</span><span>Trang chủ</span></span>
       </button>
       <button id="nav-books" onclick="App.go('books')" class="nav-item">
         <span class="nav-item-left"><span>📚</span><span>Giáo trình &amp; Bài học</span></span>
-        <span class="nav-badge">6 sách</span>
+        <span class="nav-badge">10 sách</span>
+      </button>
+      <button id="nav-shadowing" onclick="App.go('shadowing')" class="nav-item">
+        <span class="nav-item-left"><span>🎬</span><span>Video Shadowing</span></span>
+        <span class="nav-badge">Mới</span>
+      </button>
+      <button id="nav-translate" onclick="App.go('translate')" class="nav-item">
+        <span class="nav-item-left"><span>🌐</span><span>Dịch &amp; Ruby Pinyin</span></span>
       </button>
       <button id="nav-memory" onclick="App.go('memory')" class="nav-item">
-        <span class="nav-item-left"><span>🧠</span><span>Trạm ôn ký ức</span></span>
+        <span class="nav-item-left"><span>🧠</span><span>Trạm ôn ký ức FSRS</span></span>
         <span id="nav-due-badge" class="nav-badge">0</span>
       </button>
 
@@ -43,6 +50,9 @@
       </button>
       <button id="nav-p-dialogue" onclick="App.goPractice('dialogue')" class="nav-item">
         <span class="nav-item-left"><span>💬</span><span>Hội thoại ngữ cảnh</span></span>
+      </button>
+      <button id="nav-p-grammar" onclick="App.goPractice('grammar')" class="nav-item">
+        <span class="nav-item-left"><span>📐</span><span>Ngữ pháp bài học</span></span>
       </button>
       <button id="nav-p-writing" onclick="App.goPractice('writing')" class="nav-item">
         <span class="nav-item-left"><span>✍️</span><span>Luyện viết &amp; 米字格</span></span>
@@ -66,9 +76,13 @@
         <span class="nav-item-left"><span>🧮</span><span>Tính điểm thi TOCFL</span></span>
       </button>
 
-      <div class="nav-group-label">Tra cứu &amp; Nền tảng</div>
+      <div class="nav-group-label">Cẩm nang &amp; Cộng đồng</div>
+      <button id="nav-pinyin" onclick="App.go('pinyin')" class="nav-item">
+        <span class="nav-item-left"><span class="hanzi" style="font-weight:900;">ㄅ</span><span>Pinyin &amp; Chú âm</span></span>
+        <span class="nav-badge">404 âm</span>
+      </button>
       <button id="nav-dictionary" onclick="App.go('dictionary')" class="nav-item">
-        <span class="nav-item-left"><span>📖</span><span>Từ điển &amp; Sổ tay</span></span>
+        <span class="nav-item-left"><span>📖</span><span>Từ điển &amp; 8 Chủ đề</span></span>
       </button>
       <button id="nav-grammar" onclick="App.go('grammar')" class="nav-item">
         <span class="nav-item-left"><span>📐</span><span>Kho ngữ pháp</span></span>
@@ -81,11 +95,15 @@
         <span class="nav-item-left"><span class="hanzi" style="font-weight:900;">個</span><span>Lượng từ tiếng Trung</span></span>
         <span class="nav-badge">30</span>
       </button>
+      <button id="nav-community" onclick="App.go('community')" class="nav-item">
+        <span class="nav-item-left"><span>🌏</span><span>Cộng đồng &amp; Blog</span></span>
+        <span class="nav-badge">Top</span>
+      </button>
 
       <div class="sidebar-footer">
         <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
-          <strong style="color:var(--text);">Học miễn phí • Lưu cục bộ</strong><br />
-          6 giáo trình chuẩn Đài Loan • 86 bài học • 600+ từ vựng • Giọng đọc zh-TW
+          <strong style="color:var(--text);">Học miễn phí • Lưu kép bền vững</strong><br />
+          10 giáo trình Đài Loan • Pinyin &amp; ㄅㄆㄇㄈ • Dịch Ruby • Video Shadowing • TOCFL IRT
         </div>
       </div>
     </aside>
@@ -102,6 +120,13 @@
           <button onclick="App.toggleMobileSidebar()" class="mobile-menu-btn" aria-label="Mở menu">☰</button>
           <select id="global-book-select" class="select-pill" onchange="App.handleBookSelect(this.value)" title="Chọn giáo trình Phồn thể"></select>
           <select id="global-lesson-select" class="select-pill" onchange="App.handleLessonSelect(this.value)" title="Chọn bài học"></select>
+
+          <!-- Global Smart Search Bar (Shortcut: /) -->
+          <div class="smart-search-wrap" id="global-search-wrap">
+            <input id="global-smart-search" type="text" class="smart-search-input" placeholder="🔍 Tra thông minh (Hán, Pinyin, Việt)..." autocomplete="off" onfocus="App.onGlobalSearchFocus()" oninput="App.onGlobalSearchInput(this.value)" />
+            <span class="smart-search-kbd">/</span>
+            <div id="global-search-popover" class="smart-search-popover hidden"></div>
+          </div>
         </div>
 
         <div class="topbar-tools">
@@ -129,9 +154,9 @@
   <nav class="mobile-bottom-nav" aria-label="Điều hướng nhanh điện thoại">
     <button id="mnav-home" onclick="App.go('home')" class="mobile-tab active"><span>🏠</span><span>Trang chủ</span></button>
     <button id="mnav-books" onclick="App.go('books')" class="mobile-tab"><span>📚</span><span>Giáo trình</span></button>
-    <button id="mnav-practice" onclick="App.goPractice('flashcard')" class="mobile-tab"><span>🗂️</span><span>Luyện tập</span></button>
+    <button id="mnav-shadowing" onclick="App.go('shadowing')" class="mobile-tab"><span>🎬</span><span>Video</span></button>
     <button id="mnav-tocfl" onclick="App.go('tocfl')" class="mobile-tab"><span>🏆</span><span>Thi TOCFL</span></button>
-    <button id="mnav-dictionary" onclick="App.go('dictionary')" class="mobile-tab"><span>📖</span><span>Tra cứu</span></button>
+    <button id="mnav-dictionary" onclick="App.go('dictionary')" class="mobile-tab"><span>📖</span><span>Từ điển</span></button>
   </nav>
 
   <!-- ======================================================================
@@ -167,14 +192,22 @@
       <div class="modal-header">
         <div>
           <h3 id="tcfg-title" style="font-size:18px;font-weight:800;">Cấu hình Đề Thi Thử TOCFL</h3>
-          <div id="tcfg-desc" style="font-size:13px;color:var(--text-secondary);">Tùy chỉnh kỹ năng thi và định dạng chữ trước khi vào phòng thi.</div>
+          <div id="tcfg-desc" style="font-size:13px;color:var(--text-secondary);">Tùy chỉnh kỹ năng thi, chế độ ôn bẫy từng câu và định dạng chữ trước khi vào phòng thi.</div>
         </div>
         <button onclick="App.closeModal('modal-tocfl-config')" class="btn btn-sm btn-subtle">Đóng ✕</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:14px;">
         <div>
-          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">1. Kỹ năng thi</label>
+          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">1. Chế độ làm bài</label>
+          <div class="segmented" style="width:100%;">
+            <button id="tcfg-style-exam" onclick="App.setExamCfg('style','exam')" class="seg-btn active" style="flex:1;">🎯 Thi thật nghiêm túc</button>
+            <button id="tcfg-style-tutor" onclick="App.setExamCfg('style','tutor')" class="seg-btn" style="flex:1;">💡 Ôn từng câu (Giải thích bẫy ngay)</button>
+          </div>
+        </div>
+
+        <div>
+          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">2. Kỹ năng thi</label>
           <div class="segmented" style="width:100%;">
             <button id="tcfg-skill-both" onclick="App.setExamCfg('skill','both')" class="seg-btn active" style="flex:1;">🎧📖 Cả 2 kỹ năng (Nghe &amp; Đọc)</button>
             <button id="tcfg-skill-listening" onclick="App.setExamCfg('skill','listening')" class="seg-btn" style="flex:1;">🎧 Chỉ thi Nghe</button>
@@ -183,7 +216,7 @@
         </div>
 
         <div>
-          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">2. Loại chữ hiển thị trong đề</label>
+          <label style="font-size:13px;font-weight:800;display:block;margin-bottom:6px;">3. Loại chữ hiển thị trong đề</label>
           <div class="segmented" style="width:100%;">
             <button id="tcfg-script-tc" onclick="App.setExamCfg('script','tc')" class="seg-btn active" style="flex:1;">繁體 Phồn thể (Chuẩn Đài Loan)</button>
             <button id="tcfg-script-sc" onclick="App.setExamCfg('script','sc')" class="seg-btn" style="flex:1;">简体 Giản thể</button>
@@ -191,7 +224,7 @@
         </div>
 
         <div class="card-compact" style="background:var(--bg-subtle);font-size:13px;color:var(--text-secondary);">
-          ⏱️ <strong>Chế độ chấm điểm SC-TOP:</strong> Điểm Nghe (0–800) + Điểm Đọc (0–800) được quy đổi trực tiếp ra chứng chỉ <strong>Novice 1–2 / TOCFL 1 (A1) → TOCFL 6 (C2)</strong> kèm giải thích đáp án chi tiết sau khi nộp bài.
+          ⏱️ <strong>Chế độ chấm điểm SC-TOP:</strong> Điểm Nghe (0–800) + Điểm Đọc (0–800) được quy đổi trực tiếp ra chứng chỉ <strong>Novice 1–2 / TOCFL 1 (A1) → TOCFL 6 (C2)</strong> kèm giải thích đáp án chi tiết.
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:8px;border-top:1px solid var(--border);">
@@ -261,11 +294,13 @@
   <script src="js/data/books_dangdai.js"></script>
   <script src="js/data/books_shidai_pavc.js"></script>
   <script src="js/data/reference.js"></script>
+  <script src="js/data/taiwan_features.js"></script>
   <script src="js/data/audio_manifest.js"></script>
   <script src="js/services/storage.js"></script>
   <script src="js/services/tts.js"></script>
   <script src="js/services/stt.js"></script>
   <script src="js/views/practice.js"></script>
+  <script src="js/views/taiwan_views.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

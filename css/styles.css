@@ -1299,3 +1299,185 @@ button:disabled {
     font-size: 44px;
   }
 }
+
+/* ==========================================================================
+   TAIWAN DIARY FEATURE SUITE: RUBY PINYIN/ZHUYIN, PINYIN MATRIX, VIDEO STAGE
+   & GLOBAL SMART SEARCH (/)
+   ========================================================================== */
+.tw-ruby {
+  ruby-position: over;
+  margin: 0 2px;
+}
+
+.tw-ruby rt {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--primary);
+  letter-spacing: 0;
+  padding: 0 2px;
+  line-height: 1.2;
+}
+
+.ruby-reader-box {
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 2.35;
+}
+
+.tw-seg-token {
+  display: inline-block;
+  padding: 2px 5px;
+  margin: 2px 1px;
+  border-radius: 6px;
+  border-bottom: 2px dashed var(--border-strong);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.tw-seg-token:hover,
+.tw-seg-token.active {
+  background: var(--primary-soft);
+  border-bottom-color: var(--primary);
+}
+
+.tw-seg-plain {
+  display: inline-block;
+  padding: 1px 2px;
+  cursor: pointer;
+}
+
+.ruby-punct {
+  margin: 0 2px;
+}
+
+.py-lbl {
+  color: var(--primary);
+  font-weight: 800;
+}
+
+.zy-lbl {
+  color: var(--ocean);
+  font-weight: 800;
+  font-size: 0.92em;
+}
+
+.syl-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.syl-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.syl-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+.classroom-zoom {
+  font-size: 16.5px;
+}
+
+.classroom-zoom h1 {
+  font-size: 28px;
+}
+
+.classroom-zoom h2 {
+  font-size: 21px !important;
+}
+
+.classroom-zoom .syl-chip {
+  min-width: 74px;
+  padding: 9px 10px;
+  font-size: 16px;
+}
+
+.shadow-stage-screen {
+  border-radius: 16px;
+  padding: 18px 20px;
+  background: linear-gradient(140deg, hsl(222, 34%, 15%), hsl(212, 42%, 22%));
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 220px;
+  box-shadow: var(--shadow-md);
+}
+
+.smart-search-wrap {
+  position: relative;
+  min-width: 190px;
+  max-width: 265px;
+  flex: 1;
+}
+
+.smart-search-input {
+  width: 100%;
+  padding: 6px 28px 6px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+}
+
+.smart-search-input:focus {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.smart-search-kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.smart-search-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(440px, 90vw);
+  max-height: 430px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 12px;
+  z-index: 90;
+}
+
+@media (max-width: 720px) {
+  .smart-search-wrap {
+    display: none;
+  }
+}
+
